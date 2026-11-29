@@ -616,8 +616,10 @@
   .v-media { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; }
   .v-media video { max-width: 100%; max-height: 100%; border-radius: 8px; background: #000; }
   .v-media audio { width: min(560px, 100%); }
-  .v-media.with-save { grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
-  .v-save { justify-self: center; padding: 11px 18px; border: 0; border-radius: 11px; background: var(--accent); color: #0b0e14; font: 650 14.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif; cursor: pointer; touch-action: manipulation; }
+  .v-media.with-save { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding-bottom: 14px; }
+  .v-stage { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; }
+  .v-stage video { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 100%; max-height: 100%; } /* % of a box with a size of its own, in every browser */
+  .v-save { flex: none; align-self: center; position: relative; z-index: 1; padding: 11px 18px; border: 0; border-radius: 11px; background: var(--accent); color: #0b0e14; font: 650 14.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif; cursor: pointer; touch-action: manipulation; }
   .v-save:disabled { opacity: .7; }
   /* CSV: a table with its header and row numbers kept in view */
   .v-table { border-collapse: separate; border-spacing: 0; font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -883,6 +885,6 @@
     <button id="upload-paste" class="primary" type="button" hidden>Paste</button>
   </div>
 </dialog>
-<script src="term.js?v=20261128-save"></script>
+<script src="term.js?v=20261128-save2"></script>
 </body>
 </html>

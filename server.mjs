@@ -2354,6 +2354,20 @@ function send(res, status, body, type = 'text/plain; charset=utf-8') {
 const sendJson = (res, result) => send(res, result.status, JSON.stringify(result.body), 'application/json');
 const deny = (res, auth) => (auth.json ? sendJson(res, { status: auth.status, body: { error: auth.reason } }) : send(res, auth.status, auth.reason));
 
+// POST /api/client-note { what, detail } -> { ok }: one line from the page into this service's log, for how a phone's browser
+// behaves where this machine cannot test it (the share sheet of the viewer's Save). Plain text, short, at most 30 a minute.
+let noteBudget = { at: 0, left: 30 };
+async function clientNote(req, user) {
+  const input = await readMutation(req, 2048);
+  if (input.status) return input;
+  const now = Date.now();
+  if (now - noteBudget.at > 60_000) noteBudget = { at: now, left: 30 };
+  if (noteBudget.left-- <= 0) return { status: 429, body: { error: 'too many notes' } };
+  const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, n);
+  console.log(`[tmux-web] page note (${user.email}): ${clean(input.data.what, 40)}: ${clean(input.data.detail, 400)} [${clean(req.headers['user-agent'], 200)}]`);
+  return { status: 200, body: { ok: true } };
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const { pathname, searchParams } = new URL(req.url, 'http://local');
@@ -2369,6 +2383,7 @@ const server = http.createServer(async (req, res) => {
     // a person's preferences and the account switches live with the home account; the page asks for them there
     if (pathname === '/api/prefs' && req.method === 'GET') return sendJson(res, { status: 200, body: { prefs: prefsOf(readPrefs(), user.email) } });
     if (pathname === '/api/prefs' && req.method === 'PUT') return sendJson(res, await savePrefs(req, user));
+    if (pathname === '/api/client-note') return req.method === 'POST' ? sendJson(res, await clientNote(req, user)) : send(res, 405, 'method not allowed');
     if (pathname === '/api/accounts' && req.method === 'GET') return sendJson(res, { status: 200, body: await accountStates(user) });
     const account = /^\/api\/accounts\/([^/]+)$/.exec(pathname);
     if (account) {

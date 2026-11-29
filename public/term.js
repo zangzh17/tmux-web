@@ -3225,15 +3225,42 @@
   const VIEW_ERRORS = { 400: 'That is not a file that can be shown.', 403: 'Permission denied.', 404: 'Not found.' };
   // Saving a file on a phone. A download stays in the browser's Downloads (Safari: Files > Downloads, after a prompt), out of
   // reach of Photos; the share sheet instead offers Save Video / Save Image (Photos) and Save to Files on iOS, the gallery,
-  // Drive and Files on Android. navigator.share needs a fresh tap, so the file is fetched on the first tap and shared at
-  // once while the browser still allows it, else the button asks for a second tap. Only the file on screen is kept, as a
-  // Blob (the browser may keep a big one on disk). A computer, a file too big to hold, or a type the browser will not
-  // share is downloaded instead.
+  // Drive and Files on Android. navigator.share needs a fresh tap, and the file must be in hand when it is called: the first
+  // tap fetches it (progress on the button) and, when that took only a moment, opens the sheet at once; else the button
+  // says the file is ready and the next tap opens the sheet. Only the file on screen is kept. The browser reads the whole
+  // file into memory to share it, so a big one (SHARE_MAX), a computer, or a type the browser will not share is downloaded.
+  // Each step is noted in the service's log (api/client-note) and in localStorage, so a page that reloads mid-save (a
+  // phone's browser out of memory) is found out on the next load.
   const SHARE_TYPE = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4',
     aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', png: 'image/png', jpg: 'image/jpeg',
     jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', heic: 'image/heic', heif: 'image/heif', bmp: 'image/bmp', pdf: 'application/pdf' };
-  const SHARE_MAX = 700 * 2 ** 20;
+  const SHARE_MAX = 300 * 2 ** 20;
+  const SHARE_AT_ONCE_MS = 2500; // a fetch this short still counts as the tap that asked (WebKit allows 5 s)
   const saveKey = (f) => `${f.path}\n${f.mtime}`;
+  const note = (what, detail) => {
+    try {
+      void fetch('api/client-note', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ what, detail: String(detail).slice(0, 400) }) }).catch(() => {});
+    } catch { /* never mind */ }
+  };
+  let leaving = false; // the page is going: what fails now (the fetch is cut) must not wipe the record of where it was
+  addEventListener('pagehide', (event) => {
+    leaving = true;
+    if (viewer.saving || store.get('saveTrace')) note('save pagehide', `persisted=${event.persisted} while ${viewer.saving ? 'fetching' : 'sharing'}`);
+  });
+  addEventListener('beforeunload', () => { leaving = true; });
+  addEventListener('pageshow', (event) => { leaving = false; if (event.persisted && store.get('saveTrace')) note('save pageshow', 'back from the page cache'); });
+  const trace = (stage, f, extra = '') => {
+    if (leaving) return;
+    if (stage) store.set('saveTrace', JSON.stringify({ stage, name: f.name, size: f.size, at: Date.now() }));
+    else store.del('saveTrace');
+    note(`save ${stage || 'end'}`, `${f.name} ${formatBytes(f.size)}${extra ? ` ${extra}` : ''}`);
+  };
+  try { // the last save never finished: the page went away in the middle (reloaded, most likely out of memory)
+    const t = JSON.parse(store.get('saveTrace') || 'null');
+    if (t && Date.now() - t.at < 30 * 60_000) note('save cut off', `${t.name} ${formatBytes(t.size)} at "${t.stage}", ${Math.round((Date.now() - t.at) / 1000)} s before this load`);
+    store.del('saveTrace');
+  } catch { /* none */ }
   const canShareFile = (f) => {
     const type = SHARE_TYPE[f.ext];
     if (!coarse || !type || f.size > SHARE_MAX || typeof navigator.canShare !== 'function') return false;
@@ -3244,35 +3271,47 @@
   function setSaveLabels(text, busy = false) {
     $viewerSave.title = text;
     $viewerSave.setAttribute('aria-label', text);
+    $viewerSave.disabled = busy;
     for (const b of $viewerBody.querySelectorAll('.v-save')) { b.textContent = text; b.disabled = busy; }
   }
-  function downloadFile(f) {
-    const a = make('a');
+  const downloadLink = (f, text = 'Download it') => {
+    const a = make('a', null, text);
     a.href = rawUrl(f.path, '&download=1');
     a.setAttribute('download', f.name);
+    return a;
+  };
+  function downloadFile(f) {
+    if (coarse && SHARE_TYPE[f.ext] && f.size > SHARE_MAX) {
+      viewerStatus(`${formatBytes(f.size)} is more than a phone's browser can hand to Photos (${formatBytes(SHARE_MAX)} at most); it is downloaded instead (Files > Downloads).`);
+    }
+    const a = downloadLink(f);
     document.body.append(a);
     a.click();
     a.remove();
   }
-  async function shareSaved(f, file) {
+  function saveReady(f, message) {
+    setSaveLabels(f.kind === 'video' || f.kind === 'image' ? 'Tap to save to Photos or Files' : 'Tap to save to Files');
+    viewerStatus(message);
+  }
+  async function shareSaved(f, saved) {
+    const started = performance.now();
+    trace('sharing', f, `try ${saved.tries + 1}`);
+    saved.tries++;
     try {
-      await navigator.share({ files: [file] });
+      await navigator.share({ files: [saved.file] });
+      trace('', f, `shared after ${Math.round(performance.now() - started)} ms`);
+      if (viewer.file !== f) return;
       viewerStatus('');
       setSaveLabels(saveWord(f));
     } catch (error) {
+      const ms = Math.round(performance.now() - started);
+      trace('', f, `share failed after ${ms} ms: ${error.name}: ${error.message}`);
       if (viewer.file !== f) return;
-      if (error.name === 'AbortError') { viewerStatus(''); setSaveLabels(saveWord(f)); return; } // the sheet was closed
-      if (error.name === 'NotAllowedError' && !viewer.saved.retried) { // the tap went stale while the file came: one more
-        viewer.saved.retried = true;
-        setSaveLabels('Ready: tap to save');
-        viewerStatus('The file is here. Tap Save again to choose Photos or Files.');
-        return;
-      }
-      const get = make('a', null, 'Download it');
-      get.href = rawUrl(f.path, '&download=1');
-      get.setAttribute('download', f.name);
-      viewerStatus(`The share sheet did not open${error.message ? ` (${error.message})` : ''}. `, true);
-      $viewerStatus.append(get, ' instead.');
+      // AbortError is also what closing the sheet gives; one that comes back at once was no person's doing
+      if (error.name === 'AbortError' && ms > 1500) { viewerStatus(''); setSaveLabels(saveWord(f)); return; }
+      if (saved.tries < 2) { saveReady(f, `The share sheet did not open (${error.name}). Tap the button again.`); return; }
+      viewerStatus(`The share sheet did not open (${error.name}${error.message ? `: ${error.message}` : ''}). `, true);
+      $viewerStatus.append(downloadLink(f), ' instead (it goes to Files > Downloads).');
       setSaveLabels(saveWord(f));
     }
   }
@@ -3280,17 +3319,16 @@
     const f = viewer.file;
     if (!f) return;
     if (!canShareFile(f)) { downloadFile(f); return; }
-    if (viewer.saved?.key === saveKey(f)) { void shareSaved(f, viewer.saved.file); return; } // at once: the tap is still fresh
+    if (viewer.saved?.key === saveKey(f)) { void shareSaved(f, viewer.saved); return; } // at once: the tap is still fresh
     if (viewer.saving) return;
     const ctrl = new AbortController();
     viewer.saving = ctrl;
+    const tapped = performance.now();
     void (async () => {
-      const show = (got) => {
-        const text = `Getting it… ${f.size ? Math.min(99, Math.floor(got / f.size * 100)) : 0}%`;
-        setSaveLabels(text, true);
-        viewerStatus(`Getting ${f.name} (${formatBytes(f.size)}) to save it…`);
-      };
+      const show = (got) => setSaveLabels(`Getting it… ${f.size ? Math.min(99, Math.floor(got / f.size * 100)) : 0}%`, true);
       show(0);
+      viewerStatus(`Getting ${f.name} (${formatBytes(f.size)}) to save it…`);
+      trace('fetching', f);
       try {
         const res = await fetch(rawUrl(f.path), { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
         if (!res.ok || !res.body) throw new Error(VIEW_ERRORS[res.status] || 'Could not get the file.');
@@ -3302,13 +3340,18 @@
         } }));
         const blob = await new Response(counted).blob();
         if (viewer.saving !== ctrl) return;
-        const type = (res.headers.get('content-type') || '').split(';')[0].trim() || SHARE_TYPE[f.ext];
-        viewer.saved = { key: saveKey(f), file: new File([blob], f.name, { type, lastModified: f.mtime * 1000 }), retried: false };
         viewer.saving = null;
-        await shareSaved(f, viewer.saved.file);
+        const type = (res.headers.get('content-type') || '').split(';')[0].trim() || SHARE_TYPE[f.ext];
+        viewer.saved = { key: saveKey(f), file: new File([blob], f.name, { type, lastModified: f.mtime * 1000 }), tries: 0 };
+        const took = Math.round(performance.now() - tapped);
+        trace('fetched', f, `in ${took} ms, ${formatBytes(blob.size)} ${type}`);
+        if (took < SHARE_AT_ONCE_MS) await shareSaved(f, viewer.saved);
+        else saveReady(f, `${f.name} is ready. Tap the button again to choose Photos or Files.`);
       } catch (error) {
         if (viewer.saving !== ctrl) return; // closed, or another file
         viewer.saving = null;
+        // not cancelled here: the network, or the page going away (then the record stays, for the next load to report)
+        if (error.name === 'AbortError') note('save fetch cut', `${f.name}: ${error.message}`); else trace('', f, `fetch failed: ${error.name}: ${error.message}`);
         setSaveLabels(saveWord(f));
         viewerStatus(error.name === 'AbortError' ? '' : `${error.message || 'Could not get the file.'} Try again.`, error.name !== 'AbortError');
       }
@@ -3316,7 +3359,7 @@
   }
   function dropSaved(f = null) {
     if (viewer.saved && (!f || viewer.saved.key !== saveKey(f))) viewer.saved = null;
-    if (viewer.saving) { viewer.saving.abort(); viewer.saving = null; }
+    if (viewer.saving) { viewer.saving.abort(); viewer.saving = null; if (!leaving) { store.del('saveTrace'); note('save dropped', 'the viewer closed or moved on'); } }
   }
   $viewerSave.addEventListener('click', saveViewed);
   const viewerStatus = (message, error = false) => { $viewerStatus.replaceChildren(message || ''); $viewerStatus.classList.toggle('error', error); $viewerStatus.hidden = !message; };
@@ -3685,14 +3728,15 @@
     media.setAttribute('playsinline', '');
     media.src = rawUrl(f.path, `&v=${f.mtime}`);
     media.addEventListener('error', () => viewerStatus(`This browser cannot play this file. Tap ${saveWord(f)} below to keep it.`, true));
-    box.append(media);
-    if (coarse) { // on a phone the way out of the browser is asked for most: a button that says where it goes
+    if (coarse) { // on a phone the way out of the browser is asked for most: a button under the player that says where it goes
+      const stage = make('div', 'v-stage'); // the player fills this, the button keeps its own row below it
+      stage.append(media);
       const save = make('button', 'v-save', saveWord(f));
       save.type = 'button';
       save.addEventListener('click', saveViewed);
       box.classList.add('with-save');
-      box.append(save);
-    }
+      box.append(stage, save);
+    } else box.append(media);
     $viewerBody.replaceChildren(box);
   }
   function showInfo(f) {

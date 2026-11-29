@@ -256,9 +256,12 @@ browser ─► Cloudflare Access (login) ─► cloudflared tunnel ─► Caddy 
     else as a Download link. Text over 4 MB is shown cut, with a note.
   * **Save** (video, audio, images; PDF on a phone): on a phone or tablet it hands the file to the system share sheet, which
     offers Save Video / Save Image (Photos) and Save to Files on iOS, the gallery, Drive or Files on Android; a video or audio
-    file also gets a big Save to Photos or Files button under the player. The file is fetched on the first tap (progress in
-    the status line) and shared at once; when the browser says the tap went stale meanwhile, the button turns into "Ready:
-    tap to save". A computer, a browser that cannot share files (or not this type), or a file over 700 MB is downloaded instead.
+    file also gets a big Save to Photos or Files button under the player. The first tap fetches the file (progress on the
+    button) and opens the sheet at once when that took under 2.5 s; else, or when the sheet refuses (a stale tap, or an
+    AbortError that comes back at once), the button says "Tap to save…" and the next tap opens it. A computer, a browser
+    that cannot share files (or not this type), or a file over 300 MB (the browser reads it all into memory) is downloaded.
+    Each step is written to the API's log (`POST /api/client-note`, `[tmux-web] page note …`, 30 a minute at most), and a
+    save the page did not live to finish is reported on the next load (`save cut off`), for what cannot be tested here.
   `GET /api/files/view?path=&from=<session>` resolves the path and says what it is (`kind`: markdown, html, image, svg, pdf,
   video, audio, json, csv, text or binary; a file without a known extension is looked at). `GET|HEAD /api/files/raw?path=`
   sends the bytes (one byte range; iOS needs it for video) with `Cache-Control: private, no-store` (Cloudflare would otherwise
