@@ -254,6 +254,11 @@ browser ─► Cloudflare Access (login) ─► cloudflared tunnel ─► Caddy 
     tab), **video/audio** in the browser's player, **CSV/TSV** as a table with its header and row numbers kept in view, **JSON**
     pretty-printed, any other text with line numbers and highlighting (a line asked for is marked and scrolled to), anything
     else as a Download link. Text over 4 MB is shown cut, with a note.
+  * **Save** (video, audio, images; PDF on a phone): on a phone or tablet it hands the file to the system share sheet, which
+    offers Save Video / Save Image (Photos) and Save to Files on iOS, the gallery, Drive or Files on Android; a video or audio
+    file also gets a big Save to Photos or Files button under the player. The file is fetched on the first tap (progress in
+    the status line) and shared at once; when the browser says the tap went stale meanwhile, the button turns into "Ready:
+    tap to save". A computer, a browser that cannot share files (or not this type), or a file over 700 MB is downloaded instead.
   `GET /api/files/view?path=&from=<session>` resolves the path and says what it is (`kind`: markdown, html, image, svg, pdf,
   video, audio, json, csv, text or binary; a file without a known extension is looked at). `GET|HEAD /api/files/raw?path=`
   sends the bytes (one byte range; iOS needs it for video) with `Cache-Control: private, no-store` (Cloudflare would otherwise

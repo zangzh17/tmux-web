@@ -616,6 +616,9 @@
   .v-media { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; }
   .v-media video { max-width: 100%; max-height: 100%; border-radius: 8px; background: #000; }
   .v-media audio { width: min(560px, 100%); }
+  .v-media.with-save { grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
+  .v-save { justify-self: center; padding: 11px 18px; border: 0; border-radius: 11px; background: var(--accent); color: #0b0e14; font: 650 14.5px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif; cursor: pointer; touch-action: manipulation; }
+  .v-save:disabled { opacity: .7; }
   /* CSV: a table with its header and row numbers kept in view */
   .v-table { border-collapse: separate; border-spacing: 0; font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   .v-table th, .v-table td { max-width: 420px; padding: 5px 10px; overflow: hidden; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
@@ -768,6 +771,7 @@
       <button id="viewer-wrap" type="button" class="v-btn" aria-pressed="true" aria-label="Wrap long lines" title="Wrap long lines" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h15a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M3 18h7"/></svg></button>
       <button id="viewer-fit" type="button" class="v-btn v-word" title="Fit the screen, or show the image at its own size" hidden>Fit</button>
       <button id="viewer-copy" type="button" class="v-btn" aria-label="Copy the path" title="Copy the path"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/></svg></button>
+      <button id="viewer-save" type="button" class="v-btn" aria-label="Save" title="Save the file" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></button>
       <a id="viewer-newtab" class="v-btn" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open the file itself in a new tab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
       <button id="viewer-reload" type="button" class="v-btn" aria-label="Reload" title="Read the file again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </div>
@@ -879,6 +883,6 @@
     <button id="upload-paste" class="primary" type="button" hidden>Paste</button>
   </div>
 </dialog>
-<script src="term.js?v=20261124-switch"></script>
+<script src="term.js?v=20261128-save"></script>
 </body>
 </html>
