@@ -288,7 +288,7 @@
   .composer-row { display: flex; align-items: flex-end; gap: 8px; max-width: var(--read-width); margin: 0 auto; }
   #composer-input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; resize: none; }
   #composer-input:focus { outline: none; border-color: var(--accent); }
-  #composer-input::placeholder { color: var(--muted); }
+  #composer-input::placeholder { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line in a narrow box, never half a second one */
   #text-dialog #composer-send { flex: none; min-width: 64px; border-color: var(--accent); background: var(--accent); color: #1f1e1d; }
   #text-dialog #composer-send:disabled { border-color: var(--line); background: var(--key); color: var(--muted); cursor: default; }
   #text-dialog #peek-toggle, #text-dialog #composer-attach, #text-dialog #composer-expand { flex: none; width: 44px; padding: 0; }
@@ -297,8 +297,14 @@
      Idle, it is one row. term.js sizes the box to what the keyboard leaves (autoGrow), so its end is never under the keyboard. */
   @media (max-width: 600px) {
     #composer:not(.writing) #composer-expand, #composer:not(.writing) #composer-history { display: none; }
-    #composer.writing .composer-row { display: grid; grid-template-columns: auto auto auto 1fr auto auto auto; grid-template-areas: "input input input input input input input" "peek attach history . mic expand send"; gap: 6px 8px; align-items: center; }
+    /* the buttons' row is never wider than the screen: each button gives way (44 px down to what is left) before the box would
+       be pushed past the edge (it is in the same grid); the gap in the middle shows how long a long message is */
+    #composer.writing .composer-row { display: grid; grid-template-columns: repeat(3, minmax(0, 44px)) minmax(0, 1fr) repeat(2, minmax(0, 44px)) minmax(52px, auto); grid-template-areas: "input input input input input input input" "peek attach history len mic expand send"; gap: 6px; align-items: center; }
+    #text-dialog #composer.writing .composer-row > button { width: 100%; min-width: 0; }
+    #text-dialog #composer.writing #composer-send { min-width: 52px; padding: 0 10px; }
+    #composer.writing #composer-input { min-width: 0; width: 100%; }
     #composer.writing #composer-history { grid-area: history; } #composer.writing #composer-mic { grid-area: mic; }
+    #composer.writing #composer-len { grid-area: len; display: block; }
     #composer.writing #composer-input { grid-area: input; }
     #composer.writing #peek-toggle { grid-area: peek; } #composer.writing #composer-attach { grid-area: attach; }
     #composer.writing #composer-expand { grid-area: expand; } #composer.writing #composer-send { grid-area: send; }
@@ -308,12 +314,15 @@
   /* the full-screen editor: only the message, under one bar (back to the conversation, its size, Upload, Send) as in a mail app */
   #text-dialog.editing > :not(#composer) { display: none !important; }
   #text-dialog.editing #peek, #text-dialog.editing #jump-new, #text-dialog.editing #peek-toggle, #text-dialog.editing #composer-expand { display: none !important; }
-  #text-dialog.editing #composer { flex: 1; min-height: 0; width: 100%; max-width: calc(var(--read-width) + 20px); margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "collapse count history mic attach send" "error error error error error error" "voice voice voice voice voice voice" "input input input input input input"; gap: 0 8px; align-items: center; padding: 6px 10px 8px; border-top: 0; background: var(--bg); }
+  #text-dialog.editing #composer { flex: 1; min-height: 0; width: 100%; max-width: calc(var(--read-width) + 20px); margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(3, minmax(0, 44px)) auto; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "collapse count history mic attach send" "error error error error error error" "voice voice voice voice voice voice" "input input input input input input"; gap: 0 8px; align-items: center; padding: 6px 10px 8px; border-top: 0; background: var(--bg); }
   #text-dialog.editing #editor-bar, #text-dialog.editing .composer-row { display: contents; }
   #text-dialog.editing #composer-collapse { grid-area: collapse; } #text-dialog.editing #composer-count { grid-area: count; }
   #text-dialog.editing #composer-attach { grid-area: attach; } #text-dialog.editing #composer-send { grid-area: send; }
   #text-dialog.editing #composer-error { grid-area: error; margin: 6px 0 0; }
   #text-dialog.editing #composer-history { grid-area: history; } #text-dialog.editing #composer-mic { grid-area: mic; }
+  #text-dialog.editing #composer-history, #text-dialog.editing #composer-mic, #text-dialog.editing #composer-attach { width: 100%; min-width: 0; }
+  #text-dialog.editing #composer-len { display: none !important; }
+  @media (max-width: 420px) { #composer-collapse span { display: none; } #text-dialog #composer-collapse { padding: 0 10px; } }
   #text-dialog.editing #voice-status { grid-area: voice; margin: 6px 0 0; }
   #text-dialog.editing #composer-input { grid-area: input; align-self: stretch; height: auto !important; min-height: 0; margin-top: 8px; }
   #text-dialog.editing #composer button { min-height: 40px; height: 40px; }
@@ -341,6 +350,9 @@
   #text-dialog #composer-history, #text-dialog #composer-mic { flex: none; width: 44px; padding: 0; }
   #composer-history svg, #composer-mic svg { width: 20px; height: 20px; }
   #composer.dictating #composer-input { border-color: #e5534b; }
+  @media (max-width: 420px) { #composer:not(.writing) #composer-attach { display: none; } } /* idle on a narrow phone: room for the box */
+  #text-dialog #composer.long #composer-expand { border-color: var(--accent); color: var(--accent); } /* long: the full-screen editor is the better place */
+  #composer-len { display: none; min-width: 0; overflow: hidden; color: var(--muted); font: 12px/1 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
   #sent-pop { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); z-index: 5; max-width: var(--read-width); max-height: min(60vh, calc(var(--vh, 100dvh) * 0.6)); margin: 0 auto; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--bar); box-shadow: 0 10px 30px #0009; }
   #sent-pop[hidden] { display: none; }
   #sent-pop .sp-title { padding: 6px 8px 8px; color: var(--text); font: 650 13.5px/1.2 system-ui, -apple-system, sans-serif; }
@@ -889,6 +901,7 @@
       <button id="composer-attach" type="button" aria-label="Upload files and add their paths" title="Upload files or a folder and add their paths to the message" aria-haspopup="dialog" aria-controls="upload-dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></button>
       <textarea id="composer-input" rows="1" maxlength="20000" placeholder="Message Claude…" aria-label="Message to Claude" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" spellcheck="true"></textarea>
       <button id="composer-history" type="button" aria-label="Sent lately" title="The last five messages you sent (from any session)" aria-haspopup="dialog" aria-controls="sent-pop" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
+      <span id="composer-len" aria-hidden="true"></span>
       <button id="composer-mic" type="button" aria-label="Voice input" title="Voice input (Chinese or English): tap, speak, tap again" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button id="composer-expand" type="button" aria-label="Full-screen editor" title="Write in a full-screen editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg></button>
       <button id="composer-send" type="button" disabled>Send</button>
@@ -945,7 +958,7 @@
     <button id="upload-paste" class="primary" type="button" hidden>Paste</button>
   </div>
 </dialog>
-<script src="voice.js?v=20261129-voice"></script>
-<script src="term.js?v=20261129-voice"></script>
+<script src="voice.js?v=20261130-voice3"></script>
+<script src="term.js?v=20261130-layout"></script>
 </body>
 </html>

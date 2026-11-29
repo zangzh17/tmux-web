@@ -173,6 +173,7 @@
   const $composerInput = document.getElementById('composer-input');
   const $composerSend = document.getElementById('composer-send');
   const $composerError = document.getElementById('composer-error');
+  const $composerLen = document.getElementById('composer-len');
   const $working = document.getElementById('working');
   const $workingText = document.getElementById('working-text');
   const $workingWhat = document.getElementById('working-what');
@@ -887,6 +888,10 @@
     const natural = twin.scrollHeight + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
     const height = Math.max(44, Math.min(Math.ceil(natural), composerRoom(document.activeElement === $composerInput)));
     if ($composerInput.style.height !== `${height}px`) $composerInput.style.height = `${height}px`;
+    // a long message: the full-screen editor button stands out, and the row says how long it is
+    const n = $composerInput.value.length;
+    $composer.classList.toggle('long', natural > height + 2 || n > 400);
+    $composerLen.textContent = n > 140 ? `${n.toLocaleString('en-US')} chars` : '';
     keepCaret();
   }
   // After the box changed size (or the keyboard came up), the line with the caret is scrolled back into the box.
