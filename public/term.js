@@ -223,7 +223,8 @@
   let renderOn = true; // every Read starts rendered; the Render button only changes the view that is open
   const chat = { items: [], start: 0, total: 0, file: null, loading: false, retryAt: 0 };
   let atBottom = true; // the reader is at (or following) the newest message
-  const pending = []; // messages sent from here that the transcript does not show yet: { text, after, at }
+  const pending = []; // messages sent from here that the transcript does not show yet: { text, after, at, sent, lost }
+  let dictation = null; // voice input going into the message box (see startDictation)
   let chatAgent = 'claude'; // whose conversation the Read view shows: 'claude' or 'gemini' (transcript `agent`)
   const agentName = () => (chatAgent === 'gemini' ? 'Gemini' : 'Claude');
   let busy = false; // a Claude turn is running (the server reads this from the pane)
@@ -487,10 +488,11 @@
     flush();
     dropSeenPending();
     for (const entry of pending) {
-      const msg = make('div', 'msg user pending');
+      const msg = make('div', `msg user pending${entry.lost ? ' lost' : ''}`);
       const bubble = make('div', 'bubble');
       bubble.append(make('div', 'body', entry.text));
-      msg.append(bubble, make('div', 'time', entry.sent ? 'Sent' : 'Sending…'));
+      if (entry.lost) bubble.append(lostActions(entry));
+      msg.append(bubble, make('div', 'time', entry.lost ? `Not in the conversation: ${agentName()} may not have got it` : entry.sent ? 'Sent' : 'Sending…'));
       frag.append(msg);
     }
     if (!items.length && !pending.length) frag.append(make('div', 'note', 'No messages yet.'));
@@ -528,7 +530,7 @@
     dropSeenPending();
     for (const entry of pending) {
       const block = make('span', 'raw-pending');
-      block.append(who(`You · ${entry.sent ? 'Sent' : 'Sending…'}`), text(`\n${entry.text}\n\n`));
+      block.append(who(`You · ${entry.lost ? `not in the conversation (${agentName()} may not have got it)` : entry.sent ? 'Sent' : 'Sending…'}`), text(`\n${entry.text}\n\n`));
       frag.append(block);
     }
     if (!items.length && !pending.length) frag.append(text('No messages yet.\n'));
@@ -755,18 +757,42 @@
 
   // -- talking to Claude: a composer under the conversation, polling for the answer, and a few raw keys
   const normText = (t) => t.replace(/\s+/g, ' ').trim();
+  // A message that does not show up in the conversation is not dropped: once the agent has sat idle for LOST_MS with it still
+  // missing, it is marked lost and stays, with Put back / Send again / Dismiss (it went into a menu, or the agent was on its way
+  // out). While the agent works it waits (a message sent then is queued, and written down only when its turn comes).
+  const LOST_MS = 10000;
   function dropSeenPending() {
-    let dropped = false;
+    let changed = false;
+    const now = Date.now();
     for (let i = pending.length - 1; i >= 0; i--) {
       const entry = pending[i];
       const seen = chat.items.some((item, k) => chat.start + k >= entry.after && (item.kind === 'user' || item.kind === 'command') && normText(item.text) === normText(entry.text));
       // A slash command often opens a screen of its own and is never written to the transcript, so it is not kept waiting long.
-      if (seen || Date.now() - entry.at > (entry.text.startsWith('/') ? 12000 : 45000)) { pending.splice(i, 1); dropped = true; }
+      if (seen || (entry.text.startsWith('/') && now - entry.at > 12000)) { pending.splice(i, 1); changed = true; continue; }
+      if (!entry.sent || entry.lost) continue;
+      if (busy || asking) entry.idleSince = 0;
+      else if (!entry.idleSince) entry.idleSince = now;
+      if (entry.idleSince && now - entry.idleSince > LOST_MS && now - entry.at > LOST_MS) { entry.lost = true; changed = true; }
     }
-    return dropped;
+    return changed;
+  }
+  function lostActions(entry) {
+    const box = make('div', 'lost-actions');
+    const act = (label, run) => {
+      const b = make('button', null, label);
+      b.type = 'button';
+      b.addEventListener('pointerdown', (event) => event.preventDefault()); // the box keeps its focus: no layout jump under the finger
+      b.addEventListener('click', run);
+      box.append(b);
+    };
+    const forget = () => { const i = pending.indexOf(entry); if (i >= 0) pending.splice(i, 1); layoutChat({ bottom: nearBottom() }); updateWorking(); };
+    act('Put back in the box', () => { forget(); putInComposer(entry.text); });
+    act('Send again', () => { forget(); void sendMessage({ text: entry.text }); });
+    act('Dismiss', forget);
+    return box;
   }
   function updateWorking() {
-    const on = mode === 'chat' && (busy || asking || pending.length > 0);
+    const on = mode === 'chat' && (busy || asking || pending.some((entry) => !entry.lost));
     if (!on) { $working.hidden = true; askingShown = false; return; }
     // Keep the newest message in view only when the row first appears under a reader who was already at the bottom.
     const stick = $working.hidden && nearBottom();
@@ -786,7 +812,7 @@
     $composerInput.setAttribute('aria-label', `Message to ${agentName()}`);
     syncSend();
   }
-  const syncSend = () => { $composerSend.disabled = sending || $composerInput.disabled || !$composerInput.value.trim(); };
+  const syncSend = () => { $composerSend.disabled = sending || !!dictation || $composerInput.disabled || !$composerInput.value.trim(); };
   // The message being written is kept in this browser, per session (and account page), until it is sent: closing the Read view,
   // going back to the list, or the page reloading (as a phone does after switching apps) must not lose it.
   const DRAFT = 'draft.';
@@ -899,7 +925,18 @@
       if (back.bottom) toBottom(); else { programmaticUntil = performance.now() + 200; $textScroll.scrollTop = back.top; }
     }
   }
-  function composerError(message) { $composerError.textContent = message; $composerError.hidden = false; }
+  function composerError(message, actions = []) {
+    $composerError.replaceChildren(message);
+    for (const { label, go, run } of actions) {
+      const b = make('button', go ? 'go' : null, label);
+      b.type = 'button';
+      b.addEventListener('pointerdown', (event) => event.preventDefault());
+      b.addEventListener('click', () => { $composerError.hidden = true; run(); });
+      $composerError.append(make('br'), b);
+    }
+    for (const br of [...$composerError.querySelectorAll('br')].slice(1)) br.remove(); // the buttons on one line
+    $composerError.hidden = false;
+  }
   async function postInput(body) {
     let res;
     try {
@@ -909,16 +946,25 @@
       });
     } catch { throw new Error('No connection. Check your network and try again.'); }
     if (res.ok) return;
-    throw new Error({
-      404: 'This session has ended or changed. Close this view and open it again.',
-      409: `${agentName()} is not running in this session any more.`,
-      400: 'That could not be sent (empty, too long, or invalid).',
-      413: 'That message is too long.',
-    }[res.status] || 'Could not send. Try again, or reload and sign in again if this continues.');
+    const info = await res.json().catch(() => ({}));
+    const error = new Error(info.reason === 'no-box'
+      ? `${agentName()} is not at its message box (a menu, a question or another screen is open), so nothing was typed. Your message is still here.`
+      : {
+        404: 'This session has ended or changed. Close this view and open it again.',
+        409: `${agentName()} is not running in this session any more. Your message is still here.`,
+        400: 'That could not be sent (empty, too long, or invalid).',
+        413: 'That message is too long.',
+      }[res.status] || 'Could not send. Try again, or reload and sign in again if this continues.');
+    error.status = res.status;
+    error.reason = info.reason;
+    throw error;
   }
-  async function sendMessage() {
-    const text = $composerInput.value.replace(/\r\n?/g, '\n').trim();
-    if (!text || sending || mode !== 'chat' || readOnly) return;
+  // text: a message from elsewhere (Send again), not the box's; force: typed even without an input box on screen (the person
+  // looked at the screen and says so).
+  async function sendMessage({ text: given = null, force = false } = {}) {
+    const text = (given ?? $composerInput.value).replace(/\r\n?/g, '\n').trim();
+    if (!text || sending || mode !== 'chat' || readOnly || (dictation && given == null)) return;
+    rememberSent(text, chatAgent);
     sending = true;
     syncSend();
     $composerError.hidden = true;
@@ -927,9 +973,9 @@
     layoutChat({ bottom: true });
     updateWorking();
     try {
-      await postInput({ text });
+      await postInput({ text, ...(force ? { force: true } : {}) });
       entry.sent = true;
-      if ($composerInput.value.replace(/\r\n?/g, '\n').trim() === text) $composerInput.value = ''; // not what was typed while it went
+      if (given == null && $composerInput.value.replace(/\r\n?/g, '\n').trim() === text) $composerInput.value = ''; // not what was typed while it went
       saveDraft();
       if (isEditing()) { editorReturn = { bottom: true }; setEditor(false); } // back to the conversation, at the message just sent
       autoGrow();
@@ -942,7 +988,10 @@
       pending.splice(pending.indexOf(entry), 1);
       layoutChat({ bottom: true });
       updateWorking();
-      composerError(error.message);
+      if (given != null) putInComposer(text); // never lost: back in the box
+      const actions = error.reason === 'no-box'
+        ? [{ label: 'Show the screen', run: () => setPeek(true) }, { label: 'Send anyway', go: true, run: () => { void sendMessage({ force: true }); } }] : [];
+      composerError(error.message, actions);
     } finally { sending = false; syncSend(); }
   }
   async function sendKey(key) {
@@ -1007,6 +1056,214 @@
   document.getElementById('composer-collapse').addEventListener('click', () => setEditor(false));
   $textDialog.addEventListener('cancel', (event) => { if (isEditing()) { event.preventDefault(); setEditor(false); } }); // Esc: out of the editor first
   viewportHooks.push(() => { if ($textDialog.open) autoGrow(); });
+  // A message back in the box: as it is when the box is empty, else after what is there (a draft is never overwritten).
+  function putInComposer(text) {
+    if (dictation) return;
+    if (!$composerInput.value.trim()) {
+      $composerInput.value = text;
+      $composerInput.setSelectionRange(text.length, text.length);
+      autoGrow(); syncSend(); saveDraft();
+      $composerInput.focus({ preventScroll: true });
+    } else {
+      $composerInput.setSelectionRange($composerInput.value.length, $composerInput.value.length);
+      insertIntoComposer(`\n${text}`, false);
+    }
+  }
+
+  // ---- what was sent lately: the last five messages of this person, from any session (and voice text typed into a terminal),
+  // kept by the home account's API (/api/sent), so a message that went nowhere can be fetched back. The list button is beside
+  // the message box; a copy is kept in this browser for when the server cannot be asked.
+  let sentList = [];
+  try { sentList = JSON.parse(store.get('sentCache') || '[]'); if (!Array.isArray(sentList)) sentList = []; } catch { sentList = []; }
+  const keepSent = (list) => { sentList = list.slice(0, 5); store.set('sentCache', JSON.stringify(sentList)); };
+  function rememberSent(text, agent) {
+    keepSent([{ text, at: Math.floor(Date.now() / 1000), session: name, agent }, ...sentList.filter((e) => e.text !== text)]);
+    fetch('/api/sent', { method: 'POST', credentials: 'same-origin', cache: 'no-store', keepalive: text.length < 30000, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, session: name || undefined, agent }) })
+      .then((r) => (r.ok ? r.json() : null)).then((b) => { if (Array.isArray(b?.sent)) keepSent(b.sent); }).catch(() => {});
+  }
+  const $sentPop = document.getElementById('sent-pop');
+  const $sentList = document.getElementById('sent-list');
+  const $composerHistory = document.getElementById('composer-history');
+  const agoShort = (t) => {
+    const s = Math.max(0, Date.now() / 1000 - t);
+    return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
+  };
+  function renderSent() {
+    $sentList.replaceChildren();
+    if (!sentList.length) { $sentList.append(make('div', 'empty', 'Nothing sent yet. What you send from any session shows up here.')); return; }
+    for (const e of sentList) {
+      const b = make('button');
+      b.type = 'button';
+      b.append(make('span', 'st', e.text), make('span', 'sm', [e.session, e.agent === 'gemini' ? 'Gemini' : e.agent === 'shell' ? 'terminal' : e.agent === 'claude' ? 'Claude' : '', agoShort(e.at)].filter(Boolean).join(' · ')));
+      b.addEventListener('pointerdown', (event) => event.preventDefault());
+      b.addEventListener('click', () => { setSentOpen(false); putInComposer(e.text); });
+      $sentList.append(b);
+    }
+  }
+  function setSentOpen(open) {
+    $sentPop.hidden = !open;
+    $composerHistory.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    renderSent();
+    fetch('/api/sent', { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+      .then((b) => { if (Array.isArray(b?.sent)) { keepSent(b.sent); if (!$sentPop.hidden) renderSent(); } }).catch(() => {});
+  }
+  $composerHistory.addEventListener('click', () => setSentOpen($sentPop.hidden));
+  document.addEventListener('pointerdown', (event) => { if (!$sentPop.hidden && !$sentPop.contains(event.target) && !$composerHistory.contains(event.target)) setSentOpen(false); }, true);
+  $textDialog.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !$sentPop.hidden) { event.preventDefault(); event.stopPropagation(); setSentOpen(false); } }, true);
+
+  // ---- voice input into the message box (voice.js): tap the mic, speak (Chinese or English), tap again. What is heard goes into
+  // the box at the caret as it comes (the box is read-only meanwhile); Cancel puts the box back as it was.
+  const $composerMic = document.getElementById('composer-mic');
+  const $voiceStatus = document.getElementById('voice-status');
+  const $voiceStatusText = document.getElementById('voice-status-text');
+  const joinSpace = (before, text) => (before && text && /[A-Za-z0-9.,;:!?)]$/.test(before) && /^[A-Za-z0-9(]/.test(text) ? ' ' : '');
+  function voiceLine(message, waiting) {
+    $voiceStatusText.textContent = message;
+    $voiceStatus.classList.toggle('voice-wait', waiting);
+    $voiceStatus.hidden = false;
+  }
+  function startDictation() {
+    if (dictation) { void finishDictation(); return; }
+    if (!window.TmuxVoice?.supported()) { composerError('This browser cannot record audio here.'); return; }
+    setSentOpen(false);
+    $composerError.hidden = true;
+    const value = $composerInput.value;
+    const at = $composerInput.selectionStart ?? value.length;
+    const d = { before: value.slice(0, at), after: value.slice($composerInput.selectionEnd ?? at), heard: '', original: value, caret: at };
+    d.paint = () => {
+      const head = d.before + joinSpace(d.before, d.heard) + d.heard;
+      $composerInput.value = head + d.after;
+      d.caret = head.length;
+      autoGrow();
+    };
+    dictation = d;
+    $composerInput.readOnly = true;
+    $composer.classList.add('dictating');
+    $composerMic.setAttribute('aria-pressed', 'true');
+    $composerMic.setAttribute('aria-label', 'Stop voice input');
+    syncSend();
+    voiceLine('Starting the microphone…', true);
+    d.session = window.TmuxVoice.start({
+      onText: (final, partial) => { if (dictation === d) { d.heard = final + partial; d.paint(); } },
+      onLevel: (v) => $voiceStatus.style.setProperty('--level', Math.min(1, v * 3).toFixed(2)),
+      onState: (state, detail) => {
+        if (dictation !== d) return;
+        if (state === 'listening') voiceLine('Listening… speak, then tap the mic again.', false);
+        else if (state === 'finishing') voiceLine('Finishing…', true);
+        else if (state === 'error') { endDictation(d); composerError(detail); }
+      },
+    });
+  }
+  async function finishDictation() {
+    const d = dictation;
+    if (!d || d.stopping) return;
+    d.stopping = true;
+    const text = await d.session.stop();
+    if (dictation !== d) return;
+    d.heard = text;
+    d.paint();
+    endDictation(d);
+  }
+  function cancelDictation(keep = false) {
+    const d = dictation;
+    if (!d) return;
+    d.session.cancel();
+    if (!keep) { $composerInput.value = d.original; d.caret = d.before.length; }
+    endDictation(d);
+  }
+  function endDictation(d) {
+    if (dictation !== d) return;
+    dictation = null;
+    $composerInput.readOnly = false;
+    $composer.classList.remove('dictating');
+    $composerMic.setAttribute('aria-pressed', 'false');
+    $composerMic.setAttribute('aria-label', 'Voice input');
+    $voiceStatus.hidden = true;
+    autoGrow(); syncSend(); saveDraft();
+    try { $composerInput.setSelectionRange(d.caret, d.caret); } catch { /* not focusable now */ }
+  }
+  $composerMic.addEventListener('click', startDictation);
+  document.getElementById('voice-cancel').addEventListener('click', () => cancelDictation());
+
+  // ---- voice input into the terminal: the Voice button opens a panel over the key bar; it listens at once, the words can be
+  // corrected, then Type (as if pasted) or Type + Enter. Kept in the sent list too.
+  const $voicePanel = document.getElementById('voice-panel');
+  const $voiceOpen = document.getElementById('voice-open');
+  const $vpText = document.getElementById('vp-text');
+  const $vpState = document.getElementById('vp-state');
+  const $vpHint = document.getElementById('vp-hint');
+  const $vpMic = document.getElementById('vp-mic');
+  const $vpType = document.getElementById('vp-type');
+  const $vpEnter = document.getElementById('vp-enter');
+  let tvoice = null; // { session, base }
+  function vpSync() {
+    const on = !!tvoice;
+    $vpMic.textContent = on ? (tvoice.stopping ? 'Finishing…' : 'Stop') : $vpText.value.trim() ? 'Speak more' : 'Speak';
+    $vpMic.classList.toggle('rec', on);
+    $vpMic.disabled = !!tvoice?.stopping;
+    $vpType.disabled = $vpEnter.disabled = on || !$vpText.value.trim();
+    $vpText.readOnly = on;
+  }
+  function vpListen() {
+    if (tvoice) return;
+    if (!window.TmuxVoice?.supported()) { $vpState.textContent = 'Voice input'; $vpHint.textContent = 'This browser cannot record audio here.'; return; }
+    const base = $vpText.value.trim();
+    const t = { base };
+    tvoice = t;
+    $vpState.textContent = 'Starting…';
+    $vpHint.textContent = '';
+    $voicePanel.classList.add('voice-wait');
+    t.session = window.TmuxVoice.start({
+      onText: (final, partial) => { if (tvoice === t) $vpText.value = base + joinSpace(base, final + partial) + final + partial; },
+      onLevel: (v) => $voicePanel.style.setProperty('--level', Math.min(1, v * 3).toFixed(2)),
+      onState: (state, detail) => {
+        if (tvoice !== t) return;
+        if (state === 'listening') { $voicePanel.classList.remove('voice-wait'); $vpState.textContent = 'Listening'; $vpHint.textContent = 'Chinese or English; tap Stop when done'; }
+        else if (state === 'error') { tvoice = null; $voicePanel.classList.add('voice-wait'); $vpState.textContent = 'Voice input'; $vpHint.textContent = detail; vpSync(); }
+      },
+    });
+    vpSync();
+  }
+  async function vpStop() {
+    const t = tvoice;
+    if (!t || t.stopping) return;
+    t.stopping = true;
+    vpSync();
+    const text = await t.session.stop();
+    if (tvoice !== t) return;
+    $vpText.value = t.base + joinSpace(t.base, text) + text;
+    tvoice = null;
+    $voicePanel.classList.add('voice-wait');
+    $vpState.textContent = 'Heard';
+    $vpHint.textContent = $vpText.value.trim() ? 'correct it if needed, then Type' : 'nothing was heard';
+    vpSync();
+  }
+  function setVoicePanel(open) {
+    if (!open) { tvoice?.session.cancel(); tvoice = null; }
+    $voicePanel.hidden = !open;
+    $voiceOpen.setAttribute('aria-expanded', String(open));
+    if (open) { $vpText.value = ''; vpListen(); }
+    vpSync();
+  }
+  function vpTypeIt(enter) {
+    const text = $vpText.value.trim();
+    const term = activeTerm();
+    if (!text || !term) return;
+    rememberSent(text, 'shell');
+    term.paste(text);
+    if (enter) setTimeout(() => term.input('\r', true), 250); // apart from the paste: a TUI takes text and newline together as a paste
+    setVoicePanel(false);
+    if (!coarse) term.focus();
+  }
+  $voiceOpen.addEventListener('click', () => setVoicePanel($voicePanel.hidden));
+  document.getElementById('vp-close').addEventListener('click', () => setVoicePanel(false));
+  $vpMic.addEventListener('click', () => { if (tvoice) void vpStop(); else vpListen(); });
+  $vpType.addEventListener('click', () => vpTypeIt(false));
+  $vpEnter.addEventListener('click', () => vpTypeIt(true));
+  $vpText.addEventListener('input', vpSync);
+
   $composerSend.addEventListener('click', () => { void sendMessage(); });
   $peekToggle.addEventListener('click', () => setPeek(!peekOpen));
   document.getElementById('working-screen').addEventListener('click', () => setPeek(!peekOpen)); // shows the screen, and hides it again
@@ -1026,7 +1283,7 @@
   });
   // Tapping these must not take focus from the message box, or the keyboard drops and the layout jumps under the finger.
   for (const node of [$composerSend, $peekToggle, $peekKeys, $jump, document.getElementById('working-stop'), document.getElementById('working-screen'), $workingNow,
-    document.getElementById('composer-expand'), document.getElementById('composer-collapse')]) {
+    document.getElementById('composer-expand'), document.getElementById('composer-collapse'), $composerMic, $composerHistory, document.getElementById('voice-cancel')]) {
     node.addEventListener('pointerdown', (event) => event.preventDefault());
   }
 
@@ -1105,6 +1362,8 @@
   // under the status bar, out of reach.
   $textDialog.addEventListener('scroll', () => { if ($textDialog.scrollTop) $textDialog.scrollTop = 0; });
   $textDialog.addEventListener('close', () => {
+    cancelDictation(true);
+    setSentOpen(false);
     freezeTerminal(false);
     prefs.set('view', 'term');
     generation++;

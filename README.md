@@ -316,6 +316,41 @@ While the Read view is open the terminal under it keeps its size (the phone keyb
 agent redrew its screen just as a message's Enter arrived, and that Enter was lost now and then); it is laid out again when the
 view closes. If a message is still in the agent's box after its Enter, the API presses Enter again (at most twice) and logs it.
 
+## Voice input (Soniox)
+
+Speech to text, Chinese and English (also mixed in one sentence), through [Soniox](https://soniox.com)'s real-time model
+(`stt-rt-v6`, about $0.12 an hour of speech):
+* **Read view**: the mic beside the message box. Tap, speak, tap again; the words go into the box at the caret as they come (the box
+  is read-only meanwhile, Cancel puts it back as it was), then correct and Send as usual.
+* **Terminal**: the **Voice** button in the header opens a panel over the key bar that listens at once; correct the words, then
+  **Type** (pasted, no Enter) or **Type + Enter**. Speak more adds to what is there.
+
+The audio goes from the browser straight to Soniox (`wss://stt-rt.soniox.com/transcribe-websocket`, 16 kHz PCM from an
+AudioWorklet, `public/voice-worklet.js`; `public/voice.js` is the client). This server only hands out a key for one stream:
+`POST /api/voice/key {}` makes a Soniox temporary key (single use, 60 s to start, a stream of 10 minutes at most,
+`client_reference_id` `tmux-web-voice`), at most 40 per person in ten minutes, so the account's own key never reaches a page. It is
+the home account's API (the page asks `/api/voice/key`), so every account's page uses it. `voice.mjs`; settings:
+`TMUX_WEB_SONIOX_KEY_FILE` (default `~/.config/tmux-web/soniox-api-key`, here a link to the harpsichord site's key),
+`TMUX_WEB_SONIOX_ORG_KEY_FILE` (default `~/.config/tmux-web/soniox-org-key`; for the balance, see below), `TMUX_WEB_SONIOX_MODEL`.
+
+**The list page** shows one line under the header to whoever sees the usage panel: the balance, what the last 7 days cost and the
+last 14 days as bars (this site's voice input darker); a tap shows the days. `GET /api/voice/usage` reads Soniox's usage log (every
+use of the key, e.g. lesson transcriptions too) and `/v1/organization/balance`, at most every five minutes. Soniox shows the
+balance only to a key with the organization permission: without it the line leaves the balance out and the detail says so.
+
+## Sending from the Read view: nothing goes missing
+
+* **No input box, nothing typed**: before typing a message the API looks at the screen; without the agent's input box on it (a
+  picker or menu is open, a dialog, the agent on its way out) it answers 409 `{ reason: 'no-box' }` and types nothing (the Enter
+  after it would have chosen something in the menu). The message stays in the box, with **Show the screen** and **Send anyway**
+  (`force: true`). A permission prompt is let through as before.
+* **Not in the conversation**: a message that does not show up in the conversation is no longer dropped after 45 s. Once the
+  agent has been idle for 10 s with it still missing (it waits while the agent works: a message sent then is queued), it is marked
+  *Not in the conversation* and stays, with **Put back in the box**, **Send again** and **Dismiss**.
+* **Sent lately**: the clock button beside the box lists the last five messages a person sent, from any session and device (voice
+  text typed into a terminal too); a tap puts one back in the box (after a draft, never over it). `GET|POST /api/sent`, the home
+  account's API, per person, `TMUX_WEB_SENT` (default `~/.local/state/tmux-web/sent.json`).
+
 ## Install
 
 Requirements: Linux with systemd user services, tmux 3.x, Node 20+, [ttyd](https://github.com/tsl0922/ttyd) 1.7+, [Caddy](https://caddyserver.com) 2.x

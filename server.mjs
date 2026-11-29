@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { voiceKey, voiceUsage, voiceReady } from './voice.mjs';
 import { GEMINI_COMMAND, GEMINI_DIR, geminiPaneConversation, geminiTranscript, geminiContext, geminiConversationEvents, scanGeminiSpend, gspend, geminiQuota, summaries as geminiSummaries } from './gemini.mjs';
 
 const SOCK = process.env.TMUX_WEB_API_SOCK
@@ -444,6 +445,36 @@ async function savePrefs(req, user) {
   });
   prefsWrite = run.catch(() => {});
   return { status: 200, body: { prefs: await run } };
+}
+
+// ---- what a person sent last: the Read view's message box (and voice input typed into a terminal) keeps the last SENT_MAX
+// messages of a person, the same in every session and on every device, so one that went nowhere can be fetched back.
+//   GET /api/sent -> { sent: [{ text, at, session, agent }] } newest first     POST /api/sent { text, session?, agent? } -> the same
+// Always the home account's API (the page asks /api/sent), like /api/prefs. TMUX_WEB_SENT, default ~/.local/state/tmux-web/sent.json.
+const SENT_FILE = process.env.TMUX_WEB_SENT || path.join(os.homedir(), '.local', 'state', 'tmux-web', 'sent.json');
+const SENT_MAX = 5;
+let sentWrite = Promise.resolve();
+const readSent = () => { try { const all = JSON.parse(fs.readFileSync(SENT_FILE, 'utf8')); return isObject(all) ? all : {}; } catch { return {}; } };
+const sentOf = (all, email) => (Array.isArray(all[email]) ? all[email].filter((e) => isObject(e) && typeof e.text === 'string').slice(0, SENT_MAX) : []);
+async function saveSent(req, user) {
+  const input = await readMutation(req, 96 << 10);
+  if (input.status) return input;
+  const { text, session, agent } = input.data;
+  if (typeof text !== 'string' || !text.trim() || text.length > INPUT_MAX) return { status: 400, body: { error: 'invalid text' } };
+  const entry = { text: text.replace(/\r\n?/g, '\n').trim(), at: Math.floor(Date.now() / 1000) };
+  if (typeof session === 'string' && session.length <= 64) entry.session = session;
+  if (agent === 'claude' || agent === 'gemini' || agent === 'shell') entry.agent = agent;
+  const run = sentWrite.then(() => {
+    const all = readSent();
+    all[user.email] = [entry, ...sentOf(all, user.email).filter((e) => e.text !== entry.text)].slice(0, SENT_MAX);
+    fs.mkdirSync(path.dirname(SENT_FILE), { recursive: true, mode: 0o700 });
+    const temp = `${SENT_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+    fs.renameSync(temp, SENT_FILE);
+    return all[user.email];
+  });
+  sentWrite = run.catch(() => {});
+  return { status: 200, body: { sent: await run } };
 }
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$(?![\s\S])/;
@@ -1282,7 +1313,7 @@ function serialized(pane, task) {
 async function sessionInput(req, id) {
   const input = await readMutation(req, 128 << 10);
   if (input.status) return input;
-  const { instance, text, key } = input.data;
+  const { instance, text, key, force } = input.data;
   if (typeof instance !== 'string' || !SESSION_INSTANCE.test(instance)) return { status: 400, body: { error: 'invalid session identity' } };
   if ((text === undefined) === (key === undefined)) return { status: 400, body: { error: 'send exactly one of text or key' } };
   let message;
@@ -1304,8 +1335,15 @@ async function sessionInput(req, id) {
   if (live !== instance) return gone; // a reused ID must never receive input meant for an old tab
   if (!agentOf(command) || !/^%\d+$/.test(pane || '')) return { status: 409, body: { error: 'no Claude or Gemini in this pane' } };
   if (key === 'SendNow' && agentOf(command) !== 'claude') return { status: 400, body: { error: 'key not allowed' } };
-  await serialized(pane, async () => {
-    if (message === undefined) { await tmux(['send-keys', '-t', pane, ...(key === 'SendNow' ? ['C-x', 'C-s'] : [key])]); return; }
+  const refused = await serialized(pane, async () => {
+    if (message === undefined) { await tmux(['send-keys', '-t', pane, ...(key === 'SendNow' ? ['C-x', 'C-s'] : [key])]); return null; }
+    // Only into the agent's input box. Without one on screen (a menu or picker, a dialog, the agent on its way out) the text would
+    // land in whatever is open, and the Enter after it would choose something there; nothing is typed then, and the page keeps the
+    // message and says why (force: the person looked and sends it anyway). A permission prompt is let through as before.
+    if (force !== true) {
+      const screen = await tmux(['capture-pane', '-p', '-t', pane]).catch(() => '');
+      if (!promptRows(screen) && !SCREEN_ASKING.test(screen) && !GEMINI_ASKING.test(screen)) return { status: 409, body: { error: 'no input box on the screen', reason: 'no-box' } };
+    }
     await clearPrompt(pane);
     const name = `tmux-web-${process.pid}-${++inputSeq}`;
     try {
@@ -1327,8 +1365,9 @@ async function sessionInput(req, id) {
       console.log(`[tmux-web] input: the message was still in ${agentOf(command)}'s box, Enter pressed again (${i + 1})`);
       await tmux(['send-keys', '-t', pane, 'Enter']);
     }
+    return null;
   });
-  return { status: 200, body: { ok: true } };
+  return refused || { status: 200, body: { ok: true } };
 }
 
 // ---- stash and fork: a Claude or Gemini (agy) session set aside, or branched into a new one
@@ -2383,6 +2422,17 @@ const server = http.createServer(async (req, res) => {
     // a person's preferences and the account switches live with the home account; the page asks for them there
     if (pathname === '/api/prefs' && req.method === 'GET') return sendJson(res, { status: 200, body: { prefs: prefsOf(readPrefs(), user.email) } });
     if (pathname === '/api/prefs' && req.method === 'PUT') return sendJson(res, await savePrefs(req, user));
+    if (pathname === '/api/sent' && req.method === 'GET') return sendJson(res, { status: 200, body: { sent: sentOf(readSent(), user.email) } });
+    if (pathname === '/api/sent' && req.method === 'POST') return sendJson(res, await saveSent(req, user));
+    if (pathname === '/api/voice/key') {
+      if (req.method !== 'POST') return send(res, 405, 'method not allowed');
+      const input = await readMutation(req, 256); // from this site's own page only
+      return sendJson(res, input.status ? input : await voiceKey(user));
+    }
+    if (pathname === '/api/voice/usage' && req.method === 'GET') {
+      if (!maySeeUsage(user)) return sendJson(res, { status: 403, body: { error: 'not shown to this person' } });
+      return sendJson(res, await voiceUsage(searchParams.get('fresh') === '1'));
+    }
     if (pathname === '/api/client-note') return req.method === 'POST' ? sendJson(res, await clientNote(req, user)) : send(res, 405, 'method not allowed');
     if (pathname === '/api/accounts' && req.method === 'GET') return sendJson(res, { status: 200, body: await accountStates(user) });
     const account = /^\/api\/accounts\/([^/]+)$/.exec(pathname);

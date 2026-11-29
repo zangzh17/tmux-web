@@ -1524,15 +1524,76 @@
     }
   }
 
+  // ---- Soniox, the speech to text behind voice input (/api/voice/usage, the home account's API): the balance, what the last 7
+  // days cost, and the last 14 days as bars (the part this site's voice input used darker), on one line under the header. A tap
+  // shows the days. Shown to whoever sees the usage panel; read every five minutes.
+  const $voiceWrap = document.getElementById('voice-wrap');
+  const $voiceStrip = document.getElementById('voice-strip');
+  const $voiceDetail = document.getElementById('voice-detail');
+  let voice = null;
+  const mins = (s) => (s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
+  const escHtml = (t) => String(t).replace(/[<&"]/g, (c) => ({ '<': '&lt;', '&': '&amp;', '"': '&quot;' })[c]);
+  async function loadVoice(fresh = false) {
+    if (me?.usage === false) { voice = null; renderVoice(); return; }
+    try {
+      const res = await fetch(`/api/voice/usage${fresh ? '?fresh=1' : ''}`, { cache: 'no-store', credentials: 'same-origin' });
+      if (res.status === 403 || res.status === 404) voice = null;
+      else if (res.ok) voice = await res.json();
+    } catch { /* keep the last answer */ }
+    renderVoice();
+  }
+  function renderVoice() {
+    $voiceWrap.hidden = !voice?.days?.length;
+    if ($voiceWrap.hidden) return;
+    const days = voice.days;
+    const week = days.slice(-7).reduce((a, d) => a + d.usd, 0);
+    const voiceWeek = days.slice(-7).reduce((a, d) => a + d.voiceUsd, 0);
+    const b = voice.balance;
+    const mic = '<svg class="mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+    const max = Math.max(...days.map((d) => d.usd), 0.0001);
+    const W = 70, H = 16, bw = W / days.length;
+    const bars = days.map((d, i) => {
+      const h = d.usd > 0 ? Math.max(1.5, (d.usd / max) * H) : 0.75;
+      const v = d.voiceUsd > 0 ? Math.max(1, (d.voiceUsd / max) * H) : 0;
+      const x = (i * bw + 0.6).toFixed(1), w = (bw - 1.2).toFixed(1);
+      return `<rect x="${x}" y="${(H - h).toFixed(1)}" width="${w}" height="${h.toFixed(1)}"${i === days.length - 1 ? ' class="today"' : ''}/>`
+        + (v ? `<rect class="voice" x="${x}" y="${(H - v).toFixed(1)}" width="${w}" height="${v.toFixed(1)}"/>` : '');
+    }).join('');
+    // the balance when the key may read it (the detail says why not otherwise), then the week: both fit a 312 px phone
+    const balance = b ? `<span class="vx${b.exhausted || b.available < 1 ? ' low' : ''}"><b>${money(b.available)}</b> left</span><span class="vsep"> · </span>` : '';
+    $voiceStrip.innerHTML = `${mic}<b>Soniox</b><span class="vfill">${balance}<span class="vx">7 d <b>${money(week)}</b></span></span><svg class="vspark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
+    $voiceStrip.title = `Soniox speech to text: ${b ? `${money(b.available)} left` : 'balance unknown'}; last 7 days ${money(week)} (voice input here ${money(voiceWeek)})`;
+    if (!$voiceDetail.hidden) renderVoiceDetail();
+  }
+  function renderVoiceDetail() {
+    const days = voice?.days || [];
+    const fmt = (day) => new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
+    const rows = [...days].reverse().map((d) => `<tr${d.usd ? '' : ' class="zero"'}><td>${escHtml(fmt(d.day))}</td><td class="n">${d.usd ? money(d.usd) : '–'}</td><td class="n">${d.seconds ? mins(d.seconds) : ''}</td><td class="n">${d.voiceUsd ? `voice ${money(d.voiceUsd)} · ${mins(d.voiceSeconds)}` : ''}</td></tr>`).join('');
+    const notes = [];
+    if (voice?.balanceError === 'permission') notes.push('The balance is only shown to a Soniox key with the organization permission: allow it on this key at console.soniox.com, or put an organization key in ~/.config/tmux-web/soniox-org-key.');
+    else if (voice?.balanceError) notes.push('Could not read the balance just now.');
+    if (voice?.balance?.autopay) notes.push('Auto top-up is on.');
+    if (voice?.at) notes.push(`Every use of the key (lessons too); “voice” is this site’s voice input. Updated ${new Date(voice.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`);
+    $voiceDetail.innerHTML = `<table>${rows}</table>${notes.map((n) => `<p>${escHtml(n)}</p>`).join('')}`;
+  }
+  $voiceStrip.addEventListener('click', () => {
+    const open = $voiceDetail.hidden;
+    $voiceDetail.hidden = !open;
+    $voiceStrip.setAttribute('aria-expanded', String(open));
+    if (open) { renderVoiceDetail(); void loadVoice(true); }
+  });
+  let voiceTimer = null;
+
   let usageTimer = null;
   const start = () => {
     load(); clearInterval(timer); timer = setInterval(load, 4000);
     loadUsage(); clearInterval(usageTimer); usageTimer = setInterval(loadUsage, 60_000);
+    void loadVoice(); clearInterval(voiceTimer); voiceTimer = setInterval(loadVoice, 5 * 60_000);
   };
-  const stop = () => { clearInterval(timer); timer = null; clearInterval(usageTimer); usageTimer = null; };
+  const stop = () => { clearInterval(timer); timer = null; clearInterval(usageTimer); usageTimer = null; clearInterval(voiceTimer); voiceTimer = null; };
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
   window.addEventListener('pageshow', (e) => { if (e.persisted) start(); });
-  $refresh.addEventListener('click', () => { load(); loadUsage(); });
+  $refresh.addEventListener('click', () => { load(); loadUsage(); void loadVoice(true); });
   // ---- rename: a dialog with the name in it; the same rules and the same request as renaming from inside a session
   const NAME_RULE = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,47}$/u;
   $renameCancel.addEventListener('click', () => { if (!renaming) $renameDialog.close(); });

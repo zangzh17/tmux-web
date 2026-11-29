@@ -19,6 +19,7 @@ before(async () => {
 const log = process.argv[2];
 process.stdin.setRawMode(true);
 process.stdout.write('\\x1b[?2004h');
+process.stdout.write('\u2500'.repeat(30) + '\\r\\n\u276f \\r\\n' + '\u2500'.repeat(30)); // an input box, as Claude and agy draw it
 process.stdin.on('data', (d) => fs.appendFileSync(log, d.toString('base64') + '\\n'));
 fs.writeFileSync(log + '.ready', 'ready');
 setInterval(() => {}, 1000);
@@ -321,4 +322,26 @@ test('a box that will not clear does not hang the request, and the keys sent are
   await delay(300);
   assert.equal(keysSeen(e).split('\x15').length - 1 <= 3 * 4, true, 'at most three rounds of clearing');
   assert.equal(sent(e).length, 1, 'the message was still submitted');
+});
+
+test('no input box on the screen (a menu, a picker, the agent on its way out): nothing is typed, unless forced', async () => {
+  const instance = (await api.request('GET', '/api/sessions')).body.sessions.find((s) => s.id === busyPane.id).instance;
+  const screen = () => api.tmux('capture-pane', '-p', '-t', busyPane.id);
+  fs.writeFileSync(busyPane.screen, ' Select model\n ❯ 1. Opus 5.5\n   2. Sonnet 5.5\n');
+  for (let i = 0; i < 60 && !screen().includes('Select model'); i++) await delay(50);
+  const refused = await api.request('POST', sessionPath(busyPane.id, 'input'), {}, { instance, text: 'menu-text-must-not-land' });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.reason, 'no-box');
+  await delay(300);
+  assert.ok(!screen().includes('menu-text-must-not-land'), 'nothing was typed into the menu');
+  const keys = await api.request('POST', sessionPath(busyPane.id, 'input'), {}, { instance, key: 'Down' });
+  assert.equal(keys.status, 200, 'keys still go through: they are how a menu is answered');
+  const forced = await api.request('POST', sessionPath(busyPane.id, 'input'), {}, { instance, text: 'typed-anyway', force: true });
+  assert.equal(forced.status, 200);
+  for (let i = 0; i < 40 && !screen().includes('typed-anyway'); i++) await delay(50);
+  assert.ok(screen().includes('typed-anyway'), 'forced: typed');
+  // a permission prompt is not refused (the existing behaviour: see the test above)
+  fs.writeFileSync(busyPane.screen, 'Bash command\n  echo hi\nDo you want to proceed?\n ❯ 1. Yes\n   2. No\n');
+  for (let i = 0; i < 60 && !screen().includes('proceed'); i++) await delay(50);
+  assert.equal((await api.request('POST', sessionPath(busyPane.id, 'input'), {}, { instance, text: 'because' })).status, 200);
 });

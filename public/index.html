@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>Tmux sessions</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="app.css?v=20261123-tabs">
+<link rel="stylesheet" href="app.css?v=20261129-voice">
 </head>
 <body>
 <main>
@@ -23,6 +23,10 @@
     </div>
   </header>
   <p class="muted whoami" id="whoami" hidden></p>
+  <section class="voice-wrap" id="voice-wrap" aria-label="Soniox voice input" hidden>
+    <button class="voice-strip" id="voice-strip" type="button" aria-expanded="false" aria-controls="voice-detail"></button>
+    <div class="voice-detail" id="voice-detail" hidden></div>
+  </section>
   <section class="usage-panel" id="usage-panel" aria-label="Usage of Claude and Gemini" hidden>
     <div class="usage-inner">
       <div class="usage-tabs" id="usage-tabs" role="tablist" aria-label="Whose usage" hidden></div>
@@ -96,6 +100,6 @@
     <button id="close-confirm" class="confirm" type="button">Close session</button>
   </div>
 </dialog>
-<script src="index.js?v=20261124-switch"></script>
+<script src="index.js?v=20261129-voice"></script>
 </body>
 </html>

@@ -296,8 +296,9 @@
   /* A phone writing a message (the box focused, or text in it): the box gets the whole width, its buttons a row under it.
      Idle, it is one row. term.js sizes the box to what the keyboard leaves (autoGrow), so its end is never under the keyboard. */
   @media (max-width: 600px) {
-    #composer:not(.writing) #composer-expand { display: none; }
-    #composer.writing .composer-row { display: grid; grid-template-columns: auto auto 1fr auto auto; grid-template-areas: "input input input input input" "peek attach . expand send"; gap: 6px 8px; align-items: center; }
+    #composer:not(.writing) #composer-expand, #composer:not(.writing) #composer-history { display: none; }
+    #composer.writing .composer-row { display: grid; grid-template-columns: auto auto auto 1fr auto auto auto; grid-template-areas: "input input input input input input input" "peek attach history . mic expand send"; gap: 6px 8px; align-items: center; }
+    #composer.writing #composer-history { grid-area: history; } #composer.writing #composer-mic { grid-area: mic; }
     #composer.writing #composer-input { grid-area: input; }
     #composer.writing #peek-toggle { grid-area: peek; } #composer.writing #composer-attach { grid-area: attach; }
     #composer.writing #composer-expand { grid-area: expand; } #composer.writing #composer-send { grid-area: send; }
@@ -307,11 +308,13 @@
   /* the full-screen editor: only the message, under one bar (back to the conversation, its size, Upload, Send) as in a mail app */
   #text-dialog.editing > :not(#composer) { display: none !important; }
   #text-dialog.editing #peek, #text-dialog.editing #jump-new, #text-dialog.editing #peek-toggle, #text-dialog.editing #composer-expand { display: none !important; }
-  #text-dialog.editing #composer { flex: 1; min-height: 0; width: 100%; max-width: calc(var(--read-width) + 20px); margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "collapse count attach send" "error error error error" "input input input input"; gap: 0 8px; align-items: center; padding: 6px 10px 8px; border-top: 0; background: var(--bg); }
+  #text-dialog.editing #composer { flex: 1; min-height: 0; width: 100%; max-width: calc(var(--read-width) + 20px); margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "collapse count history mic attach send" "error error error error error error" "voice voice voice voice voice voice" "input input input input input input"; gap: 0 8px; align-items: center; padding: 6px 10px 8px; border-top: 0; background: var(--bg); }
   #text-dialog.editing #editor-bar, #text-dialog.editing .composer-row { display: contents; }
   #text-dialog.editing #composer-collapse { grid-area: collapse; } #text-dialog.editing #composer-count { grid-area: count; }
   #text-dialog.editing #composer-attach { grid-area: attach; } #text-dialog.editing #composer-send { grid-area: send; }
   #text-dialog.editing #composer-error { grid-area: error; margin: 6px 0 0; }
+  #text-dialog.editing #composer-history { grid-area: history; } #text-dialog.editing #composer-mic { grid-area: mic; }
+  #text-dialog.editing #voice-status { grid-area: voice; margin: 6px 0 0; }
   #text-dialog.editing #composer-input { grid-area: input; align-self: stretch; height: auto !important; min-height: 0; margin-top: 8px; }
   #text-dialog.editing #composer button { min-height: 40px; height: 40px; }
   #editor-bar[hidden] { display: none; }
@@ -324,6 +327,34 @@
   .kbd .copy-foot { padding-bottom: 7px; }
   #text-dialog #peek-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   #composer-error { max-width: var(--read-width); margin: 0 auto 6px; color: var(--danger); font-size: 13px; line-height: 1.4; }
+  #composer-error button { margin: 6px 8px 0 0; min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--key); color: var(--text); font: 600 13px/1 system-ui, -apple-system, sans-serif; }
+  #composer-error button.go { border-color: var(--accent); color: var(--accent); }
+  /* voice input in the message box: what was heard goes into the box as it comes; this line says it is listening */
+  #voice-status { display: flex; align-items: center; gap: 8px; max-width: var(--read-width); margin: 0 auto 6px; color: var(--text); font-size: 13px; line-height: 1.4; }
+  #voice-status[hidden] { display: none; }
+  #voice-status-text { flex: 1; min-width: 0; }
+  #text-dialog #voice-cancel { flex: none; min-height: 32px; padding: 0 12px; }
+  .vs-level { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #e5534b; transform: scale(calc(0.6 + var(--level, 0) * 0.9)); transition: transform 90ms linear; }
+  .voice-wait .vs-level { background: var(--muted); animation: vs-blink 1s infinite; }
+  @keyframes vs-blink { 50% { opacity: .35; } }
+  #text-dialog #composer-mic[aria-pressed="true"] { border-color: #e5534b; background: #e5534b; color: #fff; }
+  #text-dialog #composer-history, #text-dialog #composer-mic { flex: none; width: 44px; padding: 0; }
+  #composer-history svg, #composer-mic svg { width: 20px; height: 20px; }
+  #composer.dictating #composer-input { border-color: #e5534b; }
+  #sent-pop { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); z-index: 5; max-width: var(--read-width); max-height: min(60vh, calc(var(--vh, 100dvh) * 0.6)); margin: 0 auto; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--bar); box-shadow: 0 10px 30px #0009; }
+  #sent-pop[hidden] { display: none; }
+  #sent-pop .sp-title { padding: 6px 8px 8px; color: var(--text); font: 650 13.5px/1.2 system-ui, -apple-system, sans-serif; }
+  #sent-pop .sp-title small { color: var(--muted); font-weight: 400; }
+  #sent-list button { display: grid; gap: 3px; width: 100%; margin: 0; padding: 9px 10px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+  #sent-list button:active, #sent-list button:hover { background: var(--key); }
+  #sent-list .st { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font: 14px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #sent-list .sm { color: var(--muted); font-size: 12px; }
+  #sent-list .empty { padding: 10px; color: var(--muted); font-size: 13px; }
+  /* a message the conversation never showed: it stays, with what to do about it */
+  .msg.user.lost .bubble { border: 1px dashed var(--danger); }
+  .msg.user.lost .time { color: var(--danger); }
+  .lost-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+  #text-dialog .lost-actions button { min-height: 32px; padding: 0 11px; font: 600 12.5px/1 system-ui, -apple-system, sans-serif; }
   #peek { max-width: var(--read-width); margin: 0 auto 8px; }
   #peek-screen { margin: 0; padding: 8px 10px; max-height: min(26vh, calc(var(--vh, 100dvh) * 0.24)); overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--code, #1c1b1a); color: var(--text); font: 12px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; user-select: text; -webkit-user-select: text; }
   #peek-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -632,6 +663,18 @@
   .v-info { max-width: 440px; margin: 48px auto; padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--bar); color: var(--muted); font-size: 13.5px; line-height: 1.6; text-align: center; }
   .v-info b { display: block; margin-bottom: 6px; color: var(--text); font-size: 15px; overflow-wrap: anywhere; }
   .v-info a { display: inline-block; margin-top: 14px; padding: 10px 16px; border-radius: 10px; background: var(--accent); color: #0b0e14; font-weight: 650; text-decoration: none; }
+  /* voice input into the terminal: a panel over the key bar; the words can be corrected before they are typed */
+  #voice-panel { position: relative; z-index: 3; display: grid; gap: 8px; padding: 8px 10px; background: var(--bar); border-top: 1px solid var(--line); }
+  #voice-panel[hidden] { display: none; }
+  .vp-head { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); font: 600 13.5px/1.2 system-ui, -apple-system, sans-serif; }
+  #vp-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-weight: 400; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+  #vp-close { flex: none; width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--key); color: var(--text); font-size: 18px; }
+  #vp-text { width: 100%; min-height: 54px; max-height: 30vh; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif; resize: vertical; }
+  .vp-actions { display: flex; gap: 8px; }
+  .vp-actions button { flex: 1; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--key); color: var(--text); font: 600 14px/1 system-ui, -apple-system, sans-serif; }
+  .vp-actions button:disabled { opacity: .45; }
+  .vp-actions .vp-main.rec { border-color: #e5534b; background: #e5534b; color: #fff; }
+  .vp-actions .vp-go { border-color: var(--accent); background: var(--accent); color: #1f1e1d; }
 </style>
 </head>
 <body>
@@ -653,6 +696,10 @@
       <button class="hbtn" id="read" type="button" title="Read the conversation or terminal history, and select text" aria-label="Read" aria-haspopup="dialog" aria-controls="text-dialog" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2zM22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></svg>
         <span>Read</span>
+      </button>
+      <button class="hbtn" id="voice-open" type="button" title="Voice input into the terminal (Chinese or English)" aria-label="Voice input" aria-controls="voice-panel" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <span>Voice</span>
       </button>
       <button class="hbtn" id="copy-open" type="button" title="Export: the text as plain text to copy, or view a file on this machine" aria-label="Export" aria-haspopup="menu" aria-controls="export-menu" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
@@ -729,6 +776,15 @@
       </div>
     </dialog>
   </div>
+  <section id="voice-panel" aria-label="Voice input" hidden>
+    <div class="vp-head"><span class="vs-level" aria-hidden="true"></span><b id="vp-state">Voice input</b><span id="vp-hint"></span><button id="vp-close" type="button" aria-label="Close voice input">×</button></div>
+    <textarea id="vp-text" rows="2" placeholder="Speak; the words appear here. You can correct them before they go in." aria-label="What was said"></textarea>
+    <div class="vp-actions">
+      <button id="vp-mic" type="button" class="vp-main">Stop</button>
+      <button id="vp-type" type="button" title="Type it into the terminal (no Enter)">Type</button>
+      <button id="vp-enter" type="button" class="vp-go" title="Type it into the terminal and press Enter">Type + Enter</button>
+    </div>
+  </section>
   <div id="keys"></div>
   <div id="cmd-menu" role="menu" aria-label="Common commands" hidden></div>
   <div id="arrow-pop" role="menu" aria-label="Move several times" hidden></div>
@@ -816,6 +872,8 @@
   <div id="composer" hidden>
     <button id="jump-new" type="button" hidden>↓ New messages</button>
     <p id="composer-error" role="alert" hidden></p>
+    <p id="voice-status" role="status" hidden><span class="vs-level" aria-hidden="true"></span><span id="voice-status-text"></span><button id="voice-cancel" type="button">Cancel</button></p>
+    <div id="sent-pop" role="dialog" aria-label="Sent lately" hidden><div class="sp-title">Sent lately <small>tap one to put it in the box</small></div><div id="sent-list"></div></div>
     <div id="peek" hidden>
       <pre id="peek-screen" tabindex="0" aria-label="Terminal screen" role="region"></pre>
       <div id="peek-keys" role="group" aria-label="Send a key to Claude"></div>
@@ -830,6 +888,8 @@
       </button>
       <button id="composer-attach" type="button" aria-label="Upload files and add their paths" title="Upload files or a folder and add their paths to the message" aria-haspopup="dialog" aria-controls="upload-dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></button>
       <textarea id="composer-input" rows="1" maxlength="20000" placeholder="Message Claude…" aria-label="Message to Claude" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" spellcheck="true"></textarea>
+      <button id="composer-history" type="button" aria-label="Sent lately" title="The last five messages you sent (from any session)" aria-haspopup="dialog" aria-controls="sent-pop" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
+      <button id="composer-mic" type="button" aria-label="Voice input" title="Voice input (Chinese or English): tap, speak, tap again" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
       <button id="composer-expand" type="button" aria-label="Full-screen editor" title="Write in a full-screen editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></svg></button>
       <button id="composer-send" type="button" disabled>Send</button>
     </div>
@@ -885,6 +945,7 @@
     <button id="upload-paste" class="primary" type="button" hidden>Paste</button>
   </div>
 </dialog>
-<script src="term.js?v=20261128-save2"></script>
+<script src="voice.js?v=20261129-voice"></script>
+<script src="term.js?v=20261129-voice"></script>
 </body>
 </html>

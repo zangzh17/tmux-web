@@ -489,3 +489,25 @@ body.off #create, body.off #list-bar, body.off #list, body.off .foot, body.off #
 .usage-pill[data-lead="gemini"] .gemini-gauge { order: -2; }
 .usage-pill[data-lead="gemini"] .pill-spend:not(.gemini) { order: 0; }
 @media (max-width: 420px) { .usage-pill[data-lead="gemini"] .pill-spend.gemini { display: grid; } .usage-pill[data-lead="gemini"] .pill-spend:not(.gemini) { display: none; } }
+
+/* Soniox (voice input): one line under the header, balance, the last 7 days and 14 days as bars; a tap shows the days */
+.voice-wrap { margin: -6px 0 12px; }
+.voice-strip { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); color: var(--muted); font: 0.8rem/1.3 system-ui, -apple-system, "PingFang SC", sans-serif; text-align: left; cursor: pointer; box-shadow: var(--shadow); }
+.voice-strip svg.mic { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.voice-strip b { color: var(--text); font-weight: 650; white-space: nowrap; }
+.voice-strip .vx { white-space: nowrap; }
+.voice-strip .vx.low { color: #e5534b; font-weight: 650; }
+.voice-strip .vsep { opacity: .5; }
+.voice-strip .vspark { flex: none; margin-left: auto; width: 70px; height: 16px; }
+@media (max-width: 360px) { .voice-strip .vspark { width: 44px; } .voice-strip { gap: 6px; padding: 5px 8px; } }
+.voice-strip .vspark rect { fill: var(--muted); opacity: .55; }
+.voice-strip .vspark rect.today { fill: var(--accent); opacity: 1; }
+.voice-strip .vspark rect.voice { fill: var(--accent); opacity: .9; }
+.voice-strip .vfill { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-detail { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 0.8rem; line-height: 1.45; }
+.voice-detail table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.voice-detail td { padding: 2px 4px; white-space: nowrap; }
+.voice-detail td.n { text-align: right; }
+.voice-detail tr.zero td { color: var(--muted); }
+.voice-detail p { margin: 6px 0 0; color: var(--muted); }
