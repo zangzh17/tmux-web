@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { voiceKey, voiceUsage, voiceReady } from './voice.mjs';
+import { createBranches } from './branch.mjs';
 import { GEMINI_COMMAND, GEMINI_DIR, geminiPaneConversation, geminiTranscript, geminiContext, geminiConversationEvents, scanGeminiSpend, gspend, geminiQuota, summaries as geminiSummaries } from './gemini.mjs';
 
 const SOCK = process.env.TMUX_WEB_API_SOCK
@@ -417,19 +418,21 @@ async function switchAccount(req, user, name) {
 // { "<email>": { "<key>": "<value>" } }, written atomically (TMUX_WEB_PREFS, default ~/.local/state/tmux-web/prefs.json).
 const PREFS_FILE = process.env.TMUX_WEB_PREFS || path.join(os.homedir(), '.local', 'state', 'tmux-web', 'prefs.json');
 // usage.default: the usage panel's default tab (claude | gemini), the same on every device
-const PREF_KEY = /^(?:(?:phone|tablet|desktop)\.(?:fs|readScale|readWidth|view)|usage\.default)$(?![\s\S])/;
+const PREF_KEY = /^(?:(?:phone|tablet|desktop)\.(?:fs|readScale|readWidth|view|sideWidth)|usage\.default|branch\.(?:agent|claudeModel|geminiModel|effort|style))$(?![\s\S])/;
 const PREF_VALUE = /^[A-Za-z0-9.-]{1,16}$(?![\s\S])/;
+const BRANCH_PREF_VALUE = /^[A-Za-z0-9._-]{1,48}$(?![\s\S])/; // model ids are longer
+const prefValueOk = (k, v) => typeof v === 'string' && (k.startsWith('branch.') ? BRANCH_PREF_VALUE : PREF_VALUE).test(v);
 let prefsWrite = Promise.resolve();
 function readPrefs() {
   try { const all = JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')); return isObject(all) ? all : {}; } catch { return {}; }
 }
-const prefsOf = (all, email) => (isObject(all[email]) ? Object.fromEntries(Object.entries(all[email]).filter(([k, v]) => PREF_KEY.test(k) && typeof v === 'string' && PREF_VALUE.test(v))) : {});
+const prefsOf = (all, email) => (isObject(all[email]) ? Object.fromEntries(Object.entries(all[email]).filter(([k, v]) => PREF_KEY.test(k) && prefValueOk(k, v))) : {});
 // PUT /api/prefs { prefs: { key: value | null } }: merged into what is stored (null removes a key); answers with the result.
 async function savePrefs(req, user) {
   const input = await readMutation(req, 4096);
   if (input.status) return input;
   const { prefs } = input.data;
-  if (!isObject(prefs) || Object.entries(prefs).some(([k, v]) => !PREF_KEY.test(k) || (v !== null && (typeof v !== 'string' || !PREF_VALUE.test(v))))) {
+  if (!isObject(prefs) || Object.entries(prefs).some(([k, v]) => !PREF_KEY.test(k) || (v !== null && !prefValueOk(k, v)))) {
     return { status: 400, body: { error: 'invalid preferences' } };
   }
   const run = prefsWrite.then(() => {
@@ -2384,6 +2387,86 @@ async function geminiSpendReport(user) {
     kinds: Object.fromEntries(Object.entries(kinds).map(([range, k]) => [range, { input: r4(k[0]), read: r4(k[1]), output: r4(k[2]), thinking: r4(k[3]) }])),
     models: Object.fromEntries(Object.entries(models).map(([range, m]) => [range, [...m].sort((a, b) => b[1] - a[1]).map(([model, cost]) => ({ model, cost: r4(cost) }))])) };
 }
+
+// ---- side branches (branch.mjs): the Read view's Ask panel. The main conversation as a branch sees it: which agent and
+// conversation, where it runs, and `stamp`, "<file>:<items>" exactly as the transcript route names them (file, total), so the
+// page can tell by itself that the main conversation has moved on since the branch started.
+async function branchMain(id, instance) {
+  const f = await agentFacts(id, instance);
+  if (f.status) return f;
+  const items = await conversationItems(f);
+  let file;
+  let model = '';
+  let { cwd } = f;
+  if (f.agent === 'claude') {
+    file = path.basename(f.record, '.jsonl');
+    const rec = await paneConversation(f.pane, f.panePid).catch(() => null);
+    if (rec?.cwd && isDir(rec.cwd)) cwd = rec.cwd; // Claude finds a conversation by the folder it was started in
+    model = (await claudeContext(f.record))?.model || '';
+  } else file = `${f.conversation}.${(await geminiTranscript(f.conversation)).gen}`;
+  return { ...f, cwd, model, total: items.length, stamp: `${file}:${items.length}` };
+}
+async function branchHandoff(f) {
+  return handoffMarkdown(f, await conversationItems(f)).replace('written out when this session switched agents', 'written out for a side branch (the Ask panel); the main conversation goes on without it');
+}
+async function sessionAlive(id, instance) {
+  try { return (await tmux(['display-message', '-p', '-t', id, '#{session_id}\t#{pid}:#{session_created}'])).trim() === `${id}\t${instance}`; } catch (e) { return !missingTarget(e); }
+}
+const branches = createBranches({
+  stateFile: process.env.TMUX_WEB_BRANCHES || path.join(os.homedir(), '.local', 'state', 'tmux-web', 'branches.json'),
+  claudeBin: CLAUDE_BIN, agyBin: AGY_BIN, handoffDir: HANDOFF_DIR, claudeProjects: CLAUDE_PROJECTS,
+  claudeHome: process.env.TMUX_WEB_CLAUDE_HOME || path.dirname(CLAUDE_PROJECTS),
+  idleMs: (+process.env.TMUX_WEB_BRANCH_IDLE || 600) * 1000, turnMs: (+process.env.TMUX_WEB_BRANCH_TURN || 1200) * 1000,
+  main: branchMain, handoff: branchHandoff, alive: sessionAlive,
+});
+// GET  /api/sessions/:id/branch?instance=&gen=&rev=  -> what changed in the panel since (gen, rev)
+// POST /api/sessions/:id/branch { instance, text, quote, action: ask|meaning|why, agent: main|claude|gemini, model, effort, style }
+// POST /api/sessions/:id/branch/stop { instance }    DELETE /api/sessions/:id/branch { instance } (deletes the branch now)
+async function branchRoute(req, id, view, query) {
+  if (req.method === 'GET') {
+    const instance = query.get('instance') || '';
+    if (!SESSION_INSTANCE.test(instance)) return { status: 400, body: { error: 'invalid session identity' } };
+    return branches.get(id, instance, +query.get('gen') || 0, +query.get('rev') || 0);
+  }
+  const input = await readMutation(req, 64 << 10);
+  if (input.status) return input;
+  const { instance } = input.data;
+  if (typeof instance !== 'string' || !SESSION_INSTANCE.test(instance)) return { status: 400, body: { error: 'invalid session identity' } };
+  if (!(await sessionAlive(id, instance))) return gone;
+  if (view === 'branch/stop') return branches.stop(id, instance);
+  if (req.method === 'DELETE') return branches.drop(id, instance);
+  return branches.ask(id, instance, input.data);
+}
+
+// POST /api/files/check { paths: [...], from } -> { home, files: { asked: { path, name, kind, ext, size } | { dir: path } | null } }
+// Which of the paths a conversation mentions are files here (the Read view turns those into links). Paths as in
+// /api/files/view: absolute, ~/..., or relative to that session's folder; ":42" or "#L42" after one is left out. At most 120.
+async function checkFiles(req, user) {
+  const input = await readMutation(req, 64 << 10);
+  if (input.status) return input;
+  const { paths, from } = input.data;
+  if (!Array.isArray(paths) || paths.length > 120 || paths.some((p) => !fileText(p))) return { status: 400, body: { error: 'invalid paths' } };
+  const home = os.homedir();
+  const base = typeof from === 'string' && SESSION_ID.test(from) ? await sessionDir(user, from) : null;
+  const files = {};
+  await Promise.all(paths.map(async (asked) => {
+    let target = asked.trim().replace(/^file:\/\/(?:localhost)?/i, '').replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '');
+    if (target === '~' || target.startsWith('~/')) target = home + target.slice(1);
+    if (!path.isAbsolute(target)) { if (!base) { files[asked] = null; return; } target = path.join(base, target); }
+    target = path.resolve(target);
+    try {
+      const st = await fs.promises.stat(target);
+      if (st.isDirectory()) { files[asked] = { dir: target }; return; }
+      if (!st.isFile()) { files[asked] = null; return; }
+      const ext = extOf(target);
+      files[asked] = { path: target, name: path.basename(target), kind: KIND_OF_EXT.get(ext) || (DOWNLOAD_EXT.has(ext) ? 'binary' : await sniffKind(target)), ext, size: st.size };
+    } catch { files[asked] = null; }
+  }));
+  return { status: 200, body: { home, files } };
+}
+const DOWNLOAD_EXT = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'pages', 'numbers', 'key', 'zip', 'gz', 'tgz', 'xz', 'bz2', 'zst', '7z', 'rar', 'tar',
+  'epub', 'mobi', 'dmg', 'iso', 'exe', 'msi', 'deb', 'rpm', 'apk', 'bin', 'so', 'o', 'a', 'whl', 'jar', 'class', 'wasm', 'npy', 'npz', 'pt', 'pth', 'ckpt', 'safetensors', 'onnx', 'h5', 'mat', 'sqlite', 'db']);
+
 // ---- HTTP
 function send(res, status, body, type = 'text/plain; charset=utf-8') {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
@@ -2458,11 +2541,13 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/files' && req.method === 'POST') return sendJson(res, await changeFiles(req));
     if (pathname === '/api/files/view') return req.method === 'GET' ? sendJson(res, await viewFile(user, searchParams)) : send(res, 405, 'method not allowed');
     if (pathname === '/api/files/raw') return ['GET', 'HEAD'].includes(req.method) ? sendRaw(req, res, searchParams) : send(res, 405, 'method not allowed');
+    if (pathname === '/api/files/check') return req.method === 'POST' ? sendJson(res, await checkFiles(req, user)) : send(res, 405, 'method not allowed');
+    if (pathname === '/api/branch/options') return req.method === 'GET' ? sendJson(res, await branches.options()) : send(res, 405, 'method not allowed');
     // every /api/sessions/:id... route: id syntax, method, then what this person may do with that session, and only then the body
-    const sub = /^\/api\/sessions\/([^/]+)(?:\/(input|history|transcript|share|stash|fork|switch))?$/.exec(pathname);
+    const sub = /^\/api\/sessions\/([^/]+)(?:\/(input|history|transcript|share|stash|fork|switch|branch|branch\/stop))?$/.exec(pathname);
     if (sub) {
       const view = sub[2];
-      const methods = ['input', 'stash', 'fork', 'switch'].includes(view) ? ['POST'] : view === 'share' ? ['PUT'] : view ? ['GET'] : ['PATCH', 'DELETE'];
+      const methods = ['input', 'stash', 'fork', 'switch', 'branch/stop'].includes(view) ? ['POST'] : view === 'share' ? ['PUT'] : view === 'branch' ? ['GET', 'POST', 'DELETE'] : view ? ['GET'] : ['PATCH', 'DELETE'];
       if (!methods.includes(req.method)) return send(res, 405, 'method not allowed');
       let id;
       try { id = decodeURIComponent(sub[1]); } catch { return send(res, 400, 'invalid session id'); }
@@ -2473,12 +2558,13 @@ const server = http.createServer(async (req, res) => {
         if (r.access !== 'full') return sendJson(res, { status: 403, body: { error: `read-only: this session belongs to ${displayName(r.owner)}` } });
         return sendJson(res, await shareSession(req, id, r.owner));
       }
-      const refused = await gate(user, id, view === 'history' || view === 'transcript' ? 'view' : 'full');
+      const refused = await gate(user, id, view === 'history' || view === 'transcript' || (view === 'branch' && req.method === 'GET') ? 'view' : 'full');
       if (refused) return sendJson(res, refused);
       if (view === 'input') return sendJson(res, await sessionInput(req, id));
       if (view === 'stash') return sendJson(res, await stashSession(req, user, id));
       if (view === 'fork') return sendJson(res, await forkSession(req, user, id));
       if (view === 'switch') return sendJson(res, await switchSession(req, user, id));
+      if (view === 'branch' || view === 'branch/stop') return sendJson(res, await branchRoute(req, id, view, searchParams));
       if (view) return sendJson(res, await (view === 'history' ? sessionHistory : sessionTranscript)(id, searchParams));
       return sendJson(res, await changeSession(req, id));
     }
@@ -2520,5 +2606,5 @@ server.listen(SOCK, () => {
   console.error(`[tmux-web] api for account ${ACCOUNT} listening on ${SOCK}; access ${TEAM && AUD ? `enforced for ${ISSUER}` : 'NOT CONFIGURED (all requests refused)'}`);
 });
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => { server.close(); fs.rmSync(SOCK, { force: true }); process.exit(0); });
+  process.on(sig, () => { server.close(); branches.close(); fs.rmSync(SOCK, { force: true }); process.exit(0); });
 }

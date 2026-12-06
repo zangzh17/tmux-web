@@ -46,6 +46,7 @@ export async function startApi(extraEnv = {}) {
     TMUX_WEB_CLAUDE_BIN: '/bin/false', TMUX_WEB_STASH: path.join(dir, 'stash.json'), // nor start a real Claude, nor touch the real stash
     TMUX_WEB_AGY_BIN: '/bin/false', TMUX_WEB_AGY_DIR: path.join(dir, 'agy-usage'), TMUX_WEB_GEMINI_QUOTA: path.join(dir, 'gemini-quota.json'), // nor agy itself
     TMUX_WEB_USAGE_URL: 'http://127.0.0.1:9/usage', TMUX_WEB_SENT: path.join(dir, 'sent.json'), // nor the real usage server or send history
+    TMUX_WEB_BRANCHES: path.join(dir, 'branches.json'), TMUX_WEB_HANDOFF: path.join(dir, 'handoff'), TMUX_WEB_CLAUDE_HOME: path.join(dir, 'claude'), // nor the real side branches
     TMUX_WEB_SONIOX_KEY_FILE: path.join(dir, 'no-soniox-key'), TMUX_WEB_SONIOX_ORG_KEY_FILE: path.join(dir, 'no-soniox-org-key'), TMUX_WEB_SONIOX_API: 'http://127.0.0.1:9', // nor Soniox
     ...extraEnv };
   delete env.TMUX; // never inherit the developer's own tmux client

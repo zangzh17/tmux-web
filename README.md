@@ -29,7 +29,23 @@ terminal and it stays there until the page is opened again; a plain shell opens 
   your messages as bubbles with their time, Claude's replies rendered as Markdown (code highlighting, LaTeX math, tables),
   and consecutive tool calls/results folded into one `N steps · Bash ×2 · Read` capsule (red if a result failed; expand for
   the command and a folded result). Slash commands, `/compact` summaries and interruptions get their own small markers.
-  It opens at the newest message; scroll up to load earlier ones (150 at a time), tap **Refresh** for new ones.
+  It opens at the newest message; scroll up to load earlier ones (150 at a time); new ones come by themselves, and **Refresh**
+  loads the newest page again (what closing and reopening the view did).
+  **Files mentioned become links**: inline code that looks like a path (`src/app.js:42`, `README.md`, `~/x/y.html`), absolute or
+  `~/` paths in the text, `file://` and relative Markdown links. The page asks which of them are files here
+  (`POST /api/files/check`, relative ones against the session's folder, cached for the page) and only those turn into links:
+  Markdown, HTML, text and code, JSON, CSV, images, SVG, video and audio open in the viewer (rendered; a `:42` line is marked),
+  documents, PDFs, archives and anything else download at once (a small ↓ after the name), a folder opens in Files. **Mermaid**
+  code blocks are drawn as diagrams (`vendor/mermaid-12.4.1.min.js`, loaded the first time one is on screen; **Source** shows
+  the code again), here, in the Ask panel and in Markdown files in the viewer.
+  **It keeps up by itself**: every request of the view has a 15 s limit (a request that never came back, as happens to a phone
+  back from the background, used to hold every later poll until the view was opened again); polling never stops on its own (an
+  error or a 404 only slows it, a watchdog restarts a poll that is stuck, coming back to the page or back online looks at once);
+  each poll asks from the last item it holds and starts afresh if that item comes back different; and while text is selected
+  the news is fetched but laid out only once the selection is gone (laying out takes a selection away), with **↓ New messages**
+  meanwhile. A resync or a stuck poll is written to the API's log (`page note … read resync` / `read poll stuck`).
+  A message written down a little differently from how it was sent (a pasted image path becomes `[Image #1]`) still counts as
+  arrived, rather than ending as *Not in the conversation*.
   **Render** is on every time Read opens; **View: Rendered** in the Aa panel switches Markdown/math/highlighting off for the view
   that is open (it used to be an eye button in the toolbar, too easily taken for the way out).
 * **Plain text** (Export on the terminal page's header and in the Read view's toolbar; Copy in the scratch terminal) opens a sheet like the
@@ -240,8 +256,8 @@ browser ─► Cloudflare Access (login) ─► cloudflared tunnel ─► Caddy 
 * **View a file** (Export, then View a file) shows a file of this machine without a terminal: type a path (absolute, `~/…`, or
   relative to the session's folder), tap **Paste a path and open it** (reads the clipboard; quotes, `file://`, shell escapes
   and a trailing `:42` or `#L42` line are understood), or pick one of the eight recent ones. The viewer takes the whole screen
-  (over the Read view too) with Close, Copy path, Reload, Source (the text behind a rendered file) and, where it helps, Wrap,
-  Fit and Open in a new tab:
+  (over the Read view too) with Close, **Download** (top right, next to Close, for every file), Copy path, Reload, Source (the
+  text behind a rendered file) and, where it helps, Wrap, Fit and Open in a new tab:
   * **Markdown** as GitHub would: headings, tables, task lists, code highlighting, KaTeX math, front matter folded away, its
     own images from this machine; a link to another file opens it here (Back returns), `#links` scroll. Sanitised (DOMPurify):
     no scripts, styles or forms.
@@ -315,6 +331,45 @@ folder's last one as a guess). API: `POST /api/sessions/:id/stash|fork { instanc
 While the Read view is open the terminal under it keeps its size (the phone keyboard going up and down resized the pane, the
 agent redrew its screen just as a message's Enter arrived, and that Enter was lost now and then); it is laid out again when the
 view closes. If a message is still in the agent's box after its Enter, the API presses Enter again (at most twice) and logs it.
+
+## Ask: a side branch answers questions (the Read view's Ask panel)
+
+Select text in a Claude or Gemini conversation and a small bar offers **问AI** (the text goes into the panel as a quote and you
+write the question), **什么意思** and **为什么** (asked at once, with the quote). The branch icon in the Read view's toolbar opens
+the panel without a selection. It docks on the right of a wide screen (drag its edge to resize) and covers the view on a phone
+(›, or Esc, closes it; the branch stays). Answers stream in and are always rendered (Markdown, math, mermaid, file links); text
+selected in an answer can be asked about too.
+
+* **A branch, not the main agent.** The first question starts a second agent on a copy of the conversation: Claude from Claude
+  is `claude -p --resume <main> --fork-session` (the whole conversation, read from Claude's prompt cache: a fork of a 66k-token
+  conversation cost a 3k-token cache write in testing); any other pairing (agy has no fork; or Claude asked about an agy
+  conversation, or the other way round) starts a new conversation that is handed the main one as Markdown
+  (`TMUX_WEB_HANDOFF/<time>-<name>-branch.md`). It runs with `--dangerously-skip-permissions`, in the main conversation's
+  folder, and its system prompt (agy: its first message) says it is a branch: it answers questions and may do side work the
+  user asks for, but never takes over the main conversation's task, changes the files it works on, commits, pushes, deploys
+  or restarts anything unless asked there.
+* **One branch per main conversation state.** Follow-up questions go to the same branch while the main conversation stays
+  where it was when the branch started. Once it has moved on (any new item, another conversation, `/clear`) the panel says
+  so, and the next question deletes the old branch completely (the process, its transcript and Claude's `file-history` /
+  `session-env` for it, or `agy conversations clean -y <id>`, and the hand-off file) and starts a new one from where the main
+  conversation is now. **新分支** (tap twice) deletes it at once.
+* **Asleep when idle.** The agent process stays up between questions (`--input-format stream-json`: one JSON line per question,
+  the answer as JSON lines, partial text included) and is ended after `TMUX_WEB_BRANCH_IDLE` seconds (600) without a
+  question; the next question starts it again on the same branch (`--resume <branch>` / `agy --conversation <branch>`). A turn
+  is stopped after `TMUX_WEB_BRANCH_TURN` seconds (1200). **停止** interrupts Claude (a `control_request` interrupt: it stays
+  up) or ends agy.
+* **Agent, model, effort, style.** Claude or agy (default: the main conversation's), the model (Claude: the main
+  conversation's own by default, which keeps the prompt cache, or Opus / Sonnet / Haiku / Fable; agy: its default or one of
+  `agy models`), the effort (default medium) and the answer style: **对话** (2–3 sentences, like a chat), **简洁**, **直观详细**,
+  **教学级** (from the ground up, with examples, diagrams and a question to check understanding). The style is part of the
+  system prompt; changing model, effort or style restarts the agent on the same branch, changing the agent starts a new
+  branch. Kept per person in `/api/prefs` (`branch.agent|claudeModel|geminiModel|effort|style`).
+* API (`branch.mjs`): `GET /api/sessions/:id/branch?instance=&gen=&rev=` (what changed in the panel since; `view` access),
+  `POST /api/sessions/:id/branch {instance, action: ask|meaning|why, text, quote, agent: main|claude|gemini, model, effort,
+  style}`, `POST …/branch/stop {instance}`, `DELETE …/branch {instance}` (full access), `GET /api/branch/options`. What the
+  panel shows is kept by the API (not read back from the agents' records) in `TMUX_WEB_BRANCHES` (default
+  `~/.local/state/tmux-web/branches.json`, mode 600), with each branch's conversation id so it can still be deleted after a
+  restart; branches of sessions that are gone, or untouched for three days, are deleted every ten minutes.
 
 ## Voice input (Soniox)
 
@@ -565,6 +620,9 @@ confirmation, and survival of other sessions. `history.test.mjs` and `transcript
 → 404, two Claude panes in one directory each getting their own conversation; `TMUX_WEB_CLAUDE_COMMAND='^sleep$'` lets a `sleep` pane stand in for Claude). `input.test.mjs` drives a fake Claude terminal (bracketed paste on) to check exactly which bytes arrive. `users.test.mjs` covers ownership, the per-user list, the permission matrix on every route, `/verify` for terminals,
 config reloads, and multi-user being off without a users file. `accounts.test.mjs` runs a home and a personal account side by
 side: who may enter which, admins, sharing, `/api/accounts` and the switches, and refusing everything without a valid users file.
+`branch.test.mjs` drives side branches with a stream-json stand-in for `claude -p` (fork arguments and system prompt, the
+same process for follow-ups, a restart on another style, Stop, a new fork once the main conversation moves on with the old
+branch's file deleted, idle and resume, delete, the saved state), the options and prefs, and `/api/files/check`.
 `scratch.test.mjs` and `files.test.mjs` cover scratch terminals (directory, hidden from lists, close, sweep, the cap) and the
 file API (listing, links, mkdir, rename without replacing, delete, refused names). `usage.test.mjs` runs `/api/usage` against a stand-in for Anthropic: the request it makes, the history it keeps, and no login, an
 expired or refused one, a rate limit and an odd answer. `spend.test.mjs` prices hand-written transcripts (every token kind, fast
@@ -577,7 +635,7 @@ directory, spend index and an unreachable usage URL, so no test reads the real l
 
 `public/vendor/` serves the reading view's renderer from this site, so the phone needs no outside network:
 marked 15, DOMPurify 3, KaTeX 0.16 (woff2 fonts only; the CSS is rewritten to match), highlight.js 11 (common build plus
-`matlab`). They load when Read first opens a conversation. See `public/vendor/README.md` for versions and how to update.
+`matlab`). They load when Read first opens a conversation. mermaid 12 (5.7 MB) loads only when a diagram is on screen. See `public/vendor/README.md` for versions and how to update.
 
 For browser checks, use a separate stack with a test Access issuer, private sockets and an isolated
 tmux server. Check inline editing, persistent terminal/reconnect, keyboard visibility, cancel/error/

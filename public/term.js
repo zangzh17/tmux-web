@@ -236,10 +236,19 @@
   let peekOpen = false;
   let sending = false;
 
-  async function getJson(endpoint) {
-    const res = await fetch(`api/sessions/${encodeURIComponent(sessionId)}/${endpoint}`, { credentials: 'same-origin', cache: 'no-store' });
-    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-    return res.json();
+  // Every request of the Read view has a time limit. A fetch that never settles (a phone back from the background, a connection
+  // dropped on the way) held the queue of refreshes, and with it every later poll: the view sat "waiting" until it was opened again.
+  async function getJson(endpoint, ms = 15000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const res = await fetch(`api/sessions/${encodeURIComponent(sessionId)}/${endpoint}`, { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+      return await res.json();
+    } catch (error) {
+      if (error.name === 'AbortError') throw Object.assign(new Error('timed out'), { timeout: true });
+      throw error;
+    } finally { clearTimeout(timer); }
   }
   // A thin line under the heading, only there while it has something to say (loading, errors).
   const setStatus = (message, error = false) => { $textStatus.textContent = message; $textStatus.classList.toggle('error', error); $textStatus.hidden = !message; };
@@ -272,7 +281,7 @@
         image: ({ href, text }) => `<a href="${esc(href || '')}">[image${text ? `: ${esc(text)}` : ''}]</a>`, // never fetch remote images
         // a link to a file on this machine (Gemini writes [name](file:///abs/path)): opens in the file viewer, not a new tab
         link(token) {
-          const p = localLink(token.href);
+          const p = localLink(token.href) ?? relativeLink(token.href);
           return p == null ? false : `<a class="path-link" data-path="${esc(p)}" title="${esc(p)}">${this.parser.parseInline(token.tokens)}</a>`;
         },
       } });
@@ -284,6 +293,8 @@
     if (/^file:\/\//i.test(href)) { try { return decodeURIComponent(href.replace(/^file:\/\/(?:localhost)?/i, '')); } catch { return href.replace(/^file:\/\/(?:localhost)?/i, ''); } }
     return /^(?:\/|~\/)[^\s]*$/.test(href) && !href.startsWith('//') ? href : null; // an absolute path (not //host)
   };
+  // a relative link ([notes](docs/notes.md)) is a file of the session's folder; anything with a scheme, #, ? or // is not
+  const relativeLink = (href) => (typeof href === 'string' && href.trim() && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\?)/i.test(href.trim()) ? href.trim() : null);
   const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const LANG_ALIAS = { sh: 'bash', zsh: 'bash', console: 'bash', shell: 'bash', py: 'python', js: 'javascript', ts: 'typescript', m: 'matlab', yml: 'yaml' };
   const libsReady = () => typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined' && typeof katex !== 'undefined' && typeof hljs !== 'undefined';
@@ -300,6 +311,9 @@
   }
   function codeBlock(text, info) {
     const given = (info || '').trim().split(/\s+/)[0].toLowerCase();
+    if (given === 'mermaid') {
+      return `<div class="code-block mermaid-box"><div class="code-head"><span>mermaid</span><span class="mm-toggle" role="button" tabindex="0">Source</span><span class="copy-code" role="button" tabindex="0">Copy</span></div><pre><code>${esc(text)}</code></pre></div>`;
+    }
     const shown = highlight(text, given);
     return `<div class="code-block"><div class="code-head"><span>${esc(shown.lang || given || 'text')}</span><span class="copy-code" role="button" tabindex="0">Copy</span></div><pre><code class="hljs">${shown.html}</code></pre></div>`;
   }
@@ -354,9 +368,185 @@
       return m ? katex.renderToString(m.tex, { displayMode: m.display, throwOnError: false }) : '';
     });
   }
-  const markdown = (src) => withMath(src, (hidden) => DOMPurify.sanitize(marked.parse(hidden, { gfm: true, breaks: true }), {
+  const markdown = (src) => markPaths(withMath(src, (hidden) => DOMPurify.sanitize(marked.parse(hidden, { gfm: true, breaks: true }), {
     FORBID_TAGS: ['style', 'img', 'picture', 'source', 'video', 'audio', 'form', 'input', 'button', 'textarea', 'select'], FORBID_ATTR: ['style'],
-  }));
+  })));
+
+  // -- mermaid diagrams (vendor/mermaid-*.min.js, loaded the first time one is shown). A diagram is drawn once per source and
+  // kept, so laying the conversation out again puts it back at once; the code block under it shows with "Source".
+  const MERMAID_SRC = 'vendor/mermaid-12.4.1.min.js';
+  let mermaidLib = null;
+  const loadMermaid = () => (mermaidLib ||= addScript(MERMAID_SRC).then(() => {
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'dark', darkMode: true,
+      fontFamily: 'system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif', themeVariables: { background: 'transparent' } });
+    return window.mermaid;
+  }).catch((error) => { mermaidLib = null; throw error; }));
+  const drawn = new Map(); // source -> { svg } | { error }
+  let mermaidChain = Promise.resolve();
+  let mermaidSeq = 0;
+  function drawBox(box, got) {
+    if (box.dataset.drawn) return;
+    box.dataset.drawn = '1';
+    if (got.error) { box.classList.add('mm-error'); box.append(make('div', 'mm-msg', `Diagram not drawn: ${got.error}`)); return; }
+    const fig = make('div', 'mm-figure');
+    fig.innerHTML = got.svg; // mermaid's own output, its labels escaped (securityLevel strict)
+    box.classList.add('drawn');
+    box.querySelector('.code-head').after(fig);
+  }
+  // draws every diagram in root not drawn yet; then() runs after any that took time (the height changed)
+  function renderMermaid(root, then = null) {
+    const boxes = [...root.querySelectorAll('.mermaid-box:not([data-drawn])')];
+    if (!boxes.length) return;
+    const waiting = [];
+    for (const box of boxes) {
+      const got = drawn.get(box.querySelector('pre code')?.textContent ?? '');
+      if (got) drawBox(box, got); else waiting.push(box);
+    }
+    if (!waiting.length) return;
+    mermaidChain = mermaidChain.then(async () => {
+      let m;
+      try { m = await loadMermaid(); } catch { return; } // the code stays as code
+      for (const box of waiting) {
+        if (!box.isConnected || box.dataset.drawn) continue;
+        const src = box.querySelector('pre code')?.textContent ?? '';
+        let got = drawn.get(src);
+        if (!got) {
+          try { got = { svg: (await m.render(`tw-mermaid-${++mermaidSeq}`, src)).svg }; } catch (error) { got = { error: String(error?.message || error).split('\n')[0].slice(0, 200) }; }
+          document.getElementById(`dtw-mermaid-${mermaidSeq}`)?.remove(); // what mermaid leaves behind after a failed parse
+          drawn.set(src, got);
+          if (drawn.size > 200) drawn.delete(drawn.keys().next().value);
+        }
+        if (box.isConnected) drawBox(box, got);
+      }
+      then?.();
+    });
+  }
+
+  // -- file links. Paths in what the agent wrote (inline code like `src/app.js:42`, and absolute or ~ paths in the text) are
+  // marked when the Markdown is rendered; after each layout the page asks which of them are files here (api/files/check,
+  // relative ones against the session's folder, cached) and turns those into links: Markdown, HTML, text, images, video and
+  // audio open in the viewer (rendered, with Download); documents, PDFs, archives and anything else are downloaded; a folder
+  // opens in Files.
+  const pathLike = (t) => {
+    if (t.length < 3 || t.length > 300 || /\s/.test(t) || /[`'"<>|*?{}$()[\]\\]/.test(t) || t.startsWith('-')) return false;
+    const bare = t.replace(/^file:\/\/(?:localhost)?/i, '').replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '');
+    if (bare.includes(':') || bare.startsWith('//') || bare === '/' || bare === '~/' || bare.endsWith('//')) return false;
+    if (bare.includes('/')) return /[A-Za-z0-9_]/.test(bare);
+    return /^[\w.@+-]*[A-Za-z_][\w@+-]*\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(bare); // a file name with an extension
+  };
+  const PROSE_PATH = /(?:file:\/\/)?(?:~\/|\/)(?:[^\s/"'<>()[\]{}，。；：！？、（）「」《》`|*]+\/)*[^\s/"'<>()[\]{}，。；：！？、（）「」《》`|*]+/g;
+  function wrapTextPaths(node) {
+    const text = node.nodeValue;
+    if (!text.includes('/')) return false;
+    let frag = null;
+    let last = 0;
+    PROSE_PATH.lastIndex = 0;
+    for (let m; (m = PROSE_PATH.exec(text));) {
+      if (m.index > 0 && /[\w.:/~@-]/.test(text[m.index - 1])) continue; // inside a URL, a word or a fraction
+      const p = m[0].replace(/[.,;!?)]+$/, '').replace(/:$/, '');
+      const bare = p.replace(/^file:\/\//, '');
+      if (bare.length < 3 || (bare.startsWith('/') && bare.split('/').length < 3 && !/\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+)?$/.test(bare))) continue; // "/tmp" alone, "/s"
+      frag ||= document.createDocumentFragment();
+      frag.append(text.slice(last, m.index));
+      const span = make('span', 'fcand', p);
+      span.dataset.p = p;
+      frag.append(span);
+      last = m.index + p.length;
+    }
+    if (!frag) return false;
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+    return true;
+  }
+  function markTextPaths(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT,
+      { acceptNode: (n) => (n.parentElement?.closest('code, pre, a, .katex, .mermaid-box, .fcand') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let changed = false;
+    for (const node of nodes) if (wrapTextPaths(node)) changed = true;
+    return changed;
+  }
+  function markPaths(html) {
+    if (!html.includes('/') && !/\.[A-Za-z]/.test(html)) return html;
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    let changed = false;
+    for (const code of t.content.querySelectorAll('code')) {
+      if (code.closest('pre, a')) continue;
+      const text = code.textContent.trim();
+      if (pathLike(text)) { code.classList.add('fcand'); code.dataset.p = text; changed = true; }
+    }
+    if (markTextPaths(t.content)) changed = true;
+    return changed ? t.innerHTML : html;
+  }
+  const FILE_VIEW = new Set(['markdown', 'html', 'svg', 'image', 'video', 'audio', 'json', 'csv', 'text']);
+  const fileInfo = new Map(); // what was asked -> { path, kind, ... } | { dir } | { none, at } | 'asking'
+  const fileRoots = new Set();
+  let fileWanted = new Set();
+  let fileTimer = null;
+  let fileRetryAt = 0;
+  function markFileLink(el, info, asked) {
+    const act = info.dir ? 'dir' : FILE_VIEW.has(info.kind) ? 'view' : 'download';
+    if (el.dataset.act === act) return;
+    el.classList.add('file-link');
+    el.dataset.act = act;
+    el.dataset.file = info.dir || info.path;
+    if (info.name) el.dataset.name = info.name;
+    const line = /(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(asked);
+    if (line && act === 'view') el.dataset.line = line[1] || line[2];
+    if (el.tagName !== 'A') { el.setAttribute('role', 'link'); el.tabIndex = 0; }
+    el.title = act === 'download' ? `Download ${info.name} (${formatBytes(info.size)})` : act === 'dir' ? `Open the folder in Files: ${info.dir}` : `Open ${info.path}`;
+  }
+  function applyFileLinks(root) {
+    if (!sessionId || !root) return;
+    fileRoots.add(root);
+    const now = Date.now();
+    for (const el of root.querySelectorAll('.fcand[data-p], a.path-link[data-path]')) {
+      const asked = el.dataset.p ?? el.dataset.path;
+      const info = fileInfo.get(asked);
+      if (info === 'asking') continue;
+      if (info === undefined || (info.none && now - info.at > 60000)) { if (now >= fileRetryAt) fileWanted.add(asked); continue; }
+      if (!info.none) markFileLink(el, info, asked);
+    }
+    if (fileWanted.size && !fileTimer) fileTimer = setTimeout(askFiles, 60);
+  }
+  async function askFiles() {
+    fileTimer = null;
+    const paths = [...fileWanted].slice(0, 120);
+    for (const p of paths) { fileWanted.delete(p); fileInfo.set(p, 'asking'); }
+    if (!paths.length) return;
+    try {
+      const res = await fetch('api/files/check', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paths, from: sessionId }), signal: AbortSignal.timeout?.(15000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { files } = await res.json();
+      const at = Date.now();
+      for (const p of paths) fileInfo.set(p, files?.[p] || { none: true, at });
+      while (fileInfo.size > 3000) fileInfo.delete(fileInfo.keys().next().value);
+    } catch {
+      for (const p of paths) fileInfo.delete(p);
+      fileRetryAt = Date.now() + 20000;
+      return;
+    }
+    for (const root of fileRoots) if (root.isConnected) applyFileLinks(root);
+    if (fileWanted.size && !fileTimer) fileTimer = setTimeout(askFiles, 60);
+  }
+  function downloadPath(file, name) {
+    const a = make('a');
+    a.href = rawUrl(file, '&download=1');
+    a.setAttribute('download', name || file.slice(file.lastIndexOf('/') + 1));
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+  function openFileLink(el) {
+    const file = el.dataset.file || el.dataset.path || el.dataset.p;
+    if (!file) return;
+    if (el.dataset.act === 'download') { downloadPath(file, el.dataset.name); return; }
+    if (el.dataset.act === 'dir') { openFiles(); void filesGo({ path: file }); return; }
+    void openView(el.dataset.act ? file + (el.dataset.line ? `:${el.dataset.line}` : '') : file);
+  }
   // A Markdown file: the document's own line breaks, its images (a relative one comes from this machine, see wireMarkdown),
   // task-list boxes; still no scripts, styles or forms.
   let fileMarked = null;
@@ -456,7 +646,9 @@
         claude = false;
         const msg = make('div', 'msg user');
         const bubble = make('div', 'bubble');
-        bubble.append(make('div', 'body', item.text));
+        const body = make('div', 'body', item.text);
+        if (renderOn) markTextPaths(body);
+        bubble.append(body);
         msg.append(bubble);
         if (item.ts) msg.append(make('div', 'time', formatTime(item.ts)));
         frag.append(msg);
@@ -570,12 +762,17 @@
     $textTop.hidden = false;
     if (bottom) toBottom(); else { programmaticUntil = performance.now() + 200; $textScroll.scrollTop = keepTop ? top : $textScroll.scrollHeight - fromBottom; }
     atBottom = nearBottom();
+    if (!textView && renderOn) {
+      applyFileLinks($textOutput);
+      renderMermaid($textOutput, () => { if (atBottom) toBottom(); });
+    }
   }
   const chatStatus = () => setStatus('');
   async function loadOlder() {
     if (mode !== 'chat' || chat.loading || chat.start <= 0 || Date.now() < chat.retryAt) return;
     const gen = generation;
     chat.loading = true;
+    chat.loadingSince = Date.now();
     $textTop.textContent = 'Loading earlier messages…';
     let more = false;
     try {
@@ -598,17 +795,31 @@
   }
   // Refreshes run one at a time: a poll and a tap on Refresh must not both append the same items.
   let refreshQueue = Promise.resolve();
-  function refreshChat(reload = false, quiet = false) {
-    const run = refreshQueue.catch(() => {}).then(() => doRefresh(reload, quiet));
+  function refreshChat(reload = false, quiet = false, defer = false) {
+    const run = refreshQueue.catch(() => {}).then(() => doRefresh(reload, quiet, defer));
     refreshQueue = run;
     return run;
   }
+  // Text selected in the conversation (to copy it, or to ask about it): new messages are fetched but not laid out, since laying
+  // out the list again would take the selection away. They show as soon as the selection is gone.
+  let layoutPending = false;
+  const sameItem = (a, b) => !!a && !!b && a.kind === b.kind && a.text === b.text;
   const nearBottom = () => $textScroll.scrollHeight - $textScroll.scrollTop - $textScroll.clientHeight < 120;
-  async function doRefresh(reload, quiet) {
+  async function doRefresh(reload, quiet, defer = false) {
     const gen = generation;
     const end = chat.start + chat.items.length;
-    let data = await getJson(reload ? `transcript?count=${PAGE}` : `transcript?after=${end}`);
+    // Asked from the last item we hold, which must come back the same: if it does not, the list here no longer matches the
+    // server's (the transcript was rewritten, or a step was missed) and the newest page is loaded afresh.
+    const overlap = !reload && chat.items.length > 0 ? 1 : 0;
+    let data = await getJson(reload ? `transcript?count=${PAGE}` : `transcript?after=${end - overlap}`);
     if (gen !== generation) return;
+    if (overlap && data.file === chat.file) {
+      if (data.start === end - 1 && sameItem(data.items[0], chat.items.at(-1))) data = { ...data, start: end, items: data.items.slice(1) };
+      else if (data.start <= end - 1 || data.total < end) {
+        note('read resync', `items ${chat.start}-${end} vs server ${data.start}+${data.items.length} of ${data.total}`);
+        return doRefresh(true, quiet, defer);
+      }
+    }
     busy = !!data.busy;
     asking = !!data.asking;
     const stick = !quiet || nearBottom();
@@ -622,14 +833,18 @@
       while (data.start + data.items.length < data.total && data.items.length) {
         data = await getJson(`transcript?after=${chat.start + chat.items.length}`);
         if (gen !== generation) return;
-        if (data.file !== chat.file) return doRefresh(true, quiet);
+        if (data.file !== chat.file) return doRefresh(true, quiet, defer);
         chat.items = chat.items.concat(data.items);
       }
       chat.total = data.total;
       grew = chat.start + chat.items.length > end;
     }
     setComposerEnabled(true);
+    lastFresh = Date.now();
     if (quiet && !grew && !(pending.length && dropSeenPending())) { updateWorking(); return; } // a poll with nothing new changes nothing
+    branchPanel?.mainChanged();
+    if (defer) { layoutPending = true; if (grew) $jump.hidden = false; updateWorking(); return; }
+    layoutPending = false;
     layoutChat({ bottom: stick, keepTop: !stick });
     if (!stick && grew) $jump.hidden = false;
     chatStatus();
@@ -654,6 +869,7 @@
   }
   function showPlain(kind, text) {
     mode = kind;
+    branchPanel?.setAvailable(false);
     $textDialog.classList.remove('claude', 'gemini');
     $textHeading.textContent = kind === 'history' ? 'History' : 'Screen';
     $textInstruction.textContent = kind === 'screen' ? `Current screen; the terminal keeps running. ${plainHint}` : plainHint;
@@ -702,6 +918,7 @@
         }
         $composer.hidden = readOnly; // before the layout: it takes height, and "at the bottom" must be measured without it changing
         setComposerEnabled(true);
+        branchPanel?.setAvailable(true);
         restoreDraft();
         layoutChat({ bottom: true });
         if (!$textStatus.classList.contains('error')) chatStatus();
@@ -762,12 +979,21 @@
   // missing, it is marked lost and stays, with Put back / Send again / Dismiss (it went into a menu, or the agent was on its way
   // out). While the agent works it waits (a message sent then is queued, and written down only when its turn comes).
   const LOST_MS = 10000;
+  // The agent writes some messages down a little differently from how they were typed: a pasted image path becomes
+  // "[Image #1]", a long paste a placeholder. Without paths, placeholders and spaces, the same start, written after it was sent.
+  const gist = (t) => t.replace(/\[(?:Image|Pasted text)[^\]]*\]/gi, '').replace(/(?:^|\s)(?:file:\/\/)?[~.]?\/\S+/g, ' ').replace(/\s+/g, '').slice(0, 40);
+  const sameMessage = (item, entry) => {
+    if (item.kind !== 'user' || !entry.sent) return false;
+    const a = gist(item.text), b = gist(entry.text);
+    const when = item.ts ? Date.parse(item.ts) : NaN;
+    return a.length >= 6 && a === b && !(when < entry.at - 5000);
+  };
   function dropSeenPending() {
     let changed = false;
     const now = Date.now();
     for (let i = pending.length - 1; i >= 0; i--) {
       const entry = pending[i];
-      const seen = chat.items.some((item, k) => chat.start + k >= entry.after && (item.kind === 'user' || item.kind === 'command') && normText(item.text) === normText(entry.text));
+      const seen = chat.items.some((item, k) => chat.start + k >= entry.after && (item.kind === 'user' || item.kind === 'command') && (normText(item.text) === normText(entry.text) || sameMessage(item, entry)));
       // A slash command often opens a screen of its own and is never written to the transcript, so it is not kept waiting long.
       if (seen || (entry.text.startsWith('/') && now - entry.at > 12000)) { pending.splice(i, 1); changed = true; continue; }
       if (!entry.sent || entry.lost) continue;
@@ -1029,23 +1255,51 @@
     clearTimeout(pollTimer);
     pollTimer = setTimeout(pollTick, ms);
   }
+  let pollStarted = 0; // when the tick now running began (0: none running)
+  let lastFresh = 0; // when the conversation last came back from the server
   async function pollTick() {
     pollTimer = null;
     if (mode !== 'chat' || !$textDialog.open) return;
     const gen = generation;
     let delay = Date.now() < fastUntil ? 1000 : 2500;
+    pollStarted = Date.now();
     try {
-      // Relaying the list would wipe a selection in progress, and a hidden tab needs no updates.
-      if (!document.hidden && !liveSelection() && !chat.loading) await refreshChat(false, true);
+      if (chat.loading && Date.now() - (chat.loadingSince || 0) > 30000) chat.loading = false; // an earlier page that never came
+      // A hidden tab needs no updates; with text selected the news is fetched but laid out once the selection is gone.
+      if (!document.hidden && !chat.loading) await refreshChat(false, true, liveSelection());
       if (peekOpen && !document.hidden && gen === generation) await updatePeek();
     } catch (error) {
       if (gen !== generation) return;
-      if (error.status === 404) { busy = false; updateWorking(); setComposerEnabled(false); return; } // Claude left this pane; Refresh checks again
-      delay = 6000;
-    }
-    if (gen === generation && mode === 'chat') { updateWorking(); pollSoon(delay); }
+      // Claude left this pane (or never was): the box says so, and the view keeps looking, more slowly, for it to come back
+      if (error.status === 404) { busy = false; updateWorking(); setComposerEnabled(false); delay = 5000; } else delay = error.timeout ? 2000 : 5000;
+    } finally { if (gen === generation) pollStarted = 0; }
+    if (gen === generation && mode === 'chat' && $textDialog.open) { updateWorking(); if (!pollTimer) pollSoon(delay); }
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && mode === 'chat' && $textDialog.open) pollSoon(0); });
+  // Nothing may leave the view without a poll: a tick that ended without scheduling the next one, or one stuck far past its
+  // time limit, is replaced. Coming back to the page, or back online, looks at once.
+  setInterval(() => {
+    if (mode !== 'chat' || !$textDialog.open || document.hidden) return;
+    const stuck = pollStarted && Date.now() - pollStarted > 45000;
+    if (stuck) { note('read poll stuck', `${Math.round((Date.now() - pollStarted) / 1000)} s`); refreshQueue = Promise.resolve(); pollStarted = 0; }
+    if ((!pollTimer && !pollStarted) || stuck) pollSoon(0);
+  }, 5000);
+  const lookNow = () => { if (!document.hidden && mode === 'chat' && $textDialog.open) pollSoon(0); };
+  document.addEventListener('visibilitychange', lookNow);
+  addEventListener('online', lookNow);
+  addEventListener('focus', lookNow);
+  addEventListener('pageshow', lookNow);
+  document.addEventListener('selectionchange', () => {
+    if (!layoutPending || mode !== 'chat' || !$textDialog.open || liveSelection()) return;
+    clearTimeout(selectionLayoutTimer);
+    selectionLayoutTimer = setTimeout(() => {
+      if (!layoutPending || liveSelection() || mode !== 'chat') return;
+      layoutPending = false;
+      const stick = nearBottom();
+      layoutChat({ bottom: stick, keepTop: !stick });
+      if (stick) $jump.hidden = true;
+    }, 250);
+  });
+  let selectionLayoutTimer = null;
 
   // Keyboard and taps: Enter sends on desktop; on a phone Enter is a new line and Send sends.
   $composerInput.addEventListener('input', () => { autoGrow(); syncSend(); countChars(); saveDraftSoon(); $composerError.hidden = true; });
@@ -1367,6 +1621,7 @@
   // under the status bar, out of reach.
   $textDialog.addEventListener('scroll', () => { if ($textDialog.scrollTop) $textDialog.scrollTop = 0; });
   $textDialog.addEventListener('close', () => {
+    branchPanel?.reset();
     cancelDictation(true);
     setSentOpen(false);
     freezeTerminal(false);
@@ -1406,7 +1661,9 @@
     try {
       if (mode === 'chat') {
         if (renderOn && !libsReady()) { try { await loadLibs(); } catch { /* shown as plain text below */ } } // retry after a failed load
-        await refreshChat();
+        refreshQueue = Promise.resolve(); // whatever an earlier refresh still waits for
+        await refreshChat(true);
+        pollSoon(1500);
       } else await populate();
     } catch { setStatus('Could not refresh. Try again, or refresh and sign in again if this continues.', true); }
     finally { $textRefresh.disabled = false; }
@@ -1429,8 +1686,10 @@
   }, { passive: true });
   new ResizeObserver(() => { if (atBottom && mode === 'chat' && $textDialog.open) toBottom(); }).observe($textScroll);
   $textOutput.addEventListener('click', async (event) => {
-    const link = event.target.closest?.('a.path-link[data-path]');
-    if (link) { event.preventDefault(); void openView(link.dataset.path); return; }
+    const link = event.target.closest?.('.file-link, a.path-link[data-path]');
+    if (link) { event.preventDefault(); openFileLink(link); return; }
+    const toggle = event.target.closest?.('.mm-toggle');
+    if (toggle) { toggle.closest('.mermaid-box')?.classList.toggle('show-src'); return; }
     const button = event.target.closest?.('.copy-code');
     const code = button?.closest('.code-block')?.querySelector('code');
     if (!code) return;
@@ -1439,7 +1698,8 @@
     setTimeout(() => { button.textContent = 'Copy'; }, 1600);
   });
   $textOutput.addEventListener('keydown', (event) => {
-    if ((event.key === 'Enter' || event.key === ' ') && event.target.classList?.contains('copy-code')) { event.preventDefault(); event.target.click(); }
+    if ((event.key === 'Enter' || event.key === ' ') && (event.target.classList?.contains('copy-code') || event.target.classList?.contains('mm-toggle'))) { event.preventDefault(); event.target.click(); }
+    if (event.key === 'Enter' && event.target.classList?.contains('file-link') && event.target.tagName !== 'A') { event.preventDefault(); openFileLink(event.target); }
   });
   function hideMenu(focusTerminal = false) {
     $menu.hidden = true;
@@ -3482,6 +3742,7 @@
   const $viewerFit = document.getElementById('viewer-fit');
   const $viewerNewtab = document.getElementById('viewer-newtab');
   const $viewerSave = document.getElementById('viewer-save');
+  const $viewerDownload = document.getElementById('viewer-download');
   const viewer = { file: null, line: null, stack: [], source: false, wrap: store.get('viewWrap') !== '0', fit: true, gen: 0, saved: null, saving: null };
   edgeFade(document.getElementById('viewer-tools'));
   const rawUrl = (p, extra = '') => `api/files/raw?path=${encodeURIComponent(p)}${extra}`;
@@ -3670,6 +3931,9 @@
     $viewerNewtab.href = rawUrl(f.path);
     dropSaved(f);
     $viewerSave.hidden = !['video', 'audio', 'image', 'pdf'].includes(kind) || (kind === 'pdf' && !coarse);
+    $viewerDownload.href = rawUrl(f.path, '&download=1');
+    $viewerDownload.setAttribute('download', f.name);
+    $viewerDownload.title = `Download ${f.name} (${formatBytes(f.size)})`;
     setSaveLabels(saveWord(f));
     viewerStatus('');
     $viewerBody.replaceChildren(make('div', 'v-loading', 'Loading…'));
@@ -3753,6 +4017,7 @@
     }
     wireMarkdown(article, f);
     $viewerBody.replaceChildren(article);
+    renderMermaid(article);
   }
   const isLocalRef = (ref) => !!ref && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref.trim());
   function resolveRef(dir, ref) {
@@ -3798,6 +4063,8 @@
       $viewerBody.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
       return;
     }
+    const toggle = event.target.closest?.('.mm-toggle');
+    if (toggle) { toggle.closest('.mermaid-box')?.classList.toggle('show-src'); return; }
     const button = event.target.closest?.('.copy-code');
     const code = button?.closest('.code-block')?.querySelector('code');
     if (!code) return;
@@ -4074,6 +4341,14 @@
     dropSaved();
     $viewerBody.replaceChildren(); // stops a video, drops a page
   });
+
+  // ---- the Ask panel (branch.js): a side branch of the conversation answers questions about it
+  const branchPanel = typeof window.tmuxBranch === 'function' ? window.tmuxBranch({
+    dialog: $textDialog, output: $textOutput, coarse,
+    session: () => ({ id: sessionId, instance: sessionInstance, readOnly }),
+    main: () => (mode === 'chat' ? { agent: chatAgent, stamp: chat.file ? `${chat.file}:${chat.total}` : '' } : null),
+    libs: { load: loadLibs, ready: libsReady, markdown, renderMermaid, applyFileLinks, openFileLink, copyText },
+  }) : null;
 
   void connect();
 })();

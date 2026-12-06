@@ -262,21 +262,21 @@
   .copy-code { padding: 4px 9px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   .copy-code:hover { color: var(--text); }
   /* pre and its code share one font and line-height, otherwise the first line sits low. */
-  :is(#text-output, #viewer-body) pre { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--code); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-  :is(#text-output, #viewer-body) pre code { padding: 0; background: none; color: #e4dfd2; font: inherit; white-space: inherit; overflow-wrap: inherit; }
+  :is(#text-output, #viewer-body, #side-log) pre { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--code); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  :is(#text-output, #viewer-body, #side-log) pre code { padding: 0; background: none; color: #e4dfd2; font: inherit; white-space: inherit; overflow-wrap: inherit; }
   .step pre { margin: 0; border-radius: 8px; }
   .step .cleared { display: inline-block; margin-left: 8px; color: var(--muted); font-size: 12px; font-style: italic; }
   .md a.path-link { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
   .res pre { max-height: 55vh; margin-top: 6px; border-radius: 8px; overflow-y: auto; }
-  :is(#text-output, #viewer-body) .hljs-comment, :is(#text-output, #viewer-body) .hljs-quote { color: #8a8478; font-style: italic; }
-  :is(#text-output, #viewer-body) .hljs-keyword, :is(#text-output, #viewer-body) .hljs-selector-tag, :is(#text-output, #viewer-body) .hljs-doctag, :is(#text-output, #viewer-body) .hljs-template-tag, :is(#text-output, #viewer-body) .hljs-template-variable { color: #d896c8; }
-  :is(#text-output, #viewer-body) .hljs-string, :is(#text-output, #viewer-body) .hljs-regexp, :is(#text-output, #viewer-body) .hljs-addition, :is(#text-output, #viewer-body) .hljs-meta .hljs-string { color: #a9c47c; }
-  :is(#text-output, #viewer-body) .hljs-number, :is(#text-output, #viewer-body) .hljs-literal, :is(#text-output, #viewer-body) .hljs-bullet { color: #e0a56b; }
-  :is(#text-output, #viewer-body) .hljs-title, :is(#text-output, #viewer-body) .hljs-title.function_, :is(#text-output, #viewer-body) .hljs-section { color: #82b4dc; }
-  :is(#text-output, #viewer-body) .hljs-built_in, :is(#text-output, #viewer-body) .hljs-type, :is(#text-output, #viewer-body) .hljs-class .hljs-title, :is(#text-output, #viewer-body) .hljs-title.class_ { color: #e6c07b; }
-  :is(#text-output, #viewer-body) .hljs-attr, :is(#text-output, #viewer-body) .hljs-attribute, :is(#text-output, #viewer-body) .hljs-variable, :is(#text-output, #viewer-body) .hljs-name, :is(#text-output, #viewer-body) .hljs-tag, :is(#text-output, #viewer-body) .hljs-deletion, :is(#text-output, #viewer-body) .hljs-selector-class, :is(#text-output, #viewer-body) .hljs-selector-id { color: #e4858f; }
-  :is(#text-output, #viewer-body) .hljs-symbol, :is(#text-output, #viewer-body) .hljs-link, :is(#text-output, #viewer-body) .hljs-params, :is(#text-output, #viewer-body) .hljs-meta { color: #78bfc6; }
-  :is(#text-output, #viewer-body) .hljs-emphasis { font-style: italic; } :is(#text-output, #viewer-body) .hljs-strong { font-weight: 700; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-comment, :is(#text-output, #viewer-body, #side-log) .hljs-quote { color: #8a8478; font-style: italic; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-keyword, :is(#text-output, #viewer-body, #side-log) .hljs-selector-tag, :is(#text-output, #viewer-body, #side-log) .hljs-doctag, :is(#text-output, #viewer-body, #side-log) .hljs-template-tag, :is(#text-output, #viewer-body, #side-log) .hljs-template-variable { color: #d896c8; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-string, :is(#text-output, #viewer-body, #side-log) .hljs-regexp, :is(#text-output, #viewer-body, #side-log) .hljs-addition, :is(#text-output, #viewer-body, #side-log) .hljs-meta .hljs-string { color: #a9c47c; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-number, :is(#text-output, #viewer-body, #side-log) .hljs-literal, :is(#text-output, #viewer-body, #side-log) .hljs-bullet { color: #e0a56b; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-title, :is(#text-output, #viewer-body, #side-log) .hljs-title.function_, :is(#text-output, #viewer-body, #side-log) .hljs-section { color: #82b4dc; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-built_in, :is(#text-output, #viewer-body, #side-log) .hljs-type, :is(#text-output, #viewer-body, #side-log) .hljs-class .hljs-title, :is(#text-output, #viewer-body, #side-log) .hljs-title.class_ { color: #e6c07b; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-attr, :is(#text-output, #viewer-body, #side-log) .hljs-attribute, :is(#text-output, #viewer-body, #side-log) .hljs-variable, :is(#text-output, #viewer-body, #side-log) .hljs-name, :is(#text-output, #viewer-body, #side-log) .hljs-tag, :is(#text-output, #viewer-body, #side-log) .hljs-deletion, :is(#text-output, #viewer-body, #side-log) .hljs-selector-class, :is(#text-output, #viewer-body, #side-log) .hljs-selector-id { color: #e4858f; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-symbol, :is(#text-output, #viewer-body, #side-log) .hljs-link, :is(#text-output, #viewer-body, #side-log) .hljs-params, :is(#text-output, #viewer-body, #side-log) .hljs-meta { color: #78bfc6; }
+  :is(#text-output, #viewer-body, #side-log) .hljs-emphasis { font-style: italic; } :is(#text-output, #viewer-body, #side-log) .hljs-strong { font-weight: 700; }
   /* ---- Read dialog: talk to Claude from the conversation view */
   #composer { flex: none; position: relative; padding: 8px 10px; background: var(--bar); border-top: 1px solid var(--line); }
   #text-dialog.typing #peek-screen { max-height: calc(var(--vh, 100dvh) * 0.16); } /* the keyboard is up: the heading must keep its room */
@@ -312,6 +312,98 @@
     #composer.writing { padding-top: 6px; padding-bottom: 6px; }
   }
   /* the full-screen editor: only the message, under one bar (back to the conversation, its size, Upload, Send) as in a mail app */
+  /* ---- file links in the conversation (term.js applyFileLinks): open in the viewer, or download (↓) */
+  :is(#text-output, #side-log) .file-link { cursor: pointer; color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; -webkit-tap-highlight-color: transparent; }
+  :is(#text-output, #side-log) code.file-link { color: var(--code-inline); text-decoration: underline dotted color-mix(in srgb, var(--code-inline) 70%, transparent); }
+  :is(#text-output, #side-log) .file-link:hover { text-decoration-style: solid; }
+  :is(#text-output, #side-log) .file-link[data-act="download"]::after { content: "\2009\2193"; font-size: 0.85em; }
+  /* ---- mermaid: the diagram over its source (Source shows the code again) */
+  .mermaid-box .code-head .mm-toggle { margin-left: auto; padding: 4px 9px; border-radius: 6px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+  .mermaid-box .code-head .mm-toggle:hover { color: var(--text); }
+  .mermaid-box:not(.drawn) .mm-toggle { display: none; }
+  .mermaid-box .mm-figure { padding: 12px; overflow-x: auto; text-align: center; }
+  .mermaid-box .mm-figure svg { max-width: 100%; height: auto; }
+  .mermaid-box.drawn:not(.show-src) pre { display: none; }
+  .mermaid-box .mm-msg { padding: 6px 12px; color: var(--danger); font: 12px/1.4 system-ui, sans-serif; }
+  /* ---- the Ask panel (branch.js): docked right on a wide screen, over the whole view on a narrow one */
+  #text-dialog { --side-w: 440px; }
+  #side { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; min-width: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
+  #side[hidden] { display: none; }
+  .kbd #side { padding-bottom: 0; }
+  #text-dialog.side-docked #side { left: auto; width: var(--side-w); padding-left: 0; border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgb(0 0 0 / 0.28); }
+  #text-dialog.side-docked > :not(#side):not(#sel-pop) { margin-right: var(--side-w); }
+  #side-grip { position: absolute; top: 0; bottom: 0; left: -5px; width: 10px; cursor: col-resize; display: none; touch-action: none; }
+  #text-dialog.side-docked #side-grip { display: block; }
+  .side-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .side-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+  .side-title b { flex: none; font: 650 15px/1.2 system-ui, -apple-system, "PingFang SC", sans-serif; }
+  #side-state { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+  #side-state.busy { color: var(--accent); }
+  #text-dialog #side button { min-height: 38px; padding: 0 11px; font-size: 13.5px; }
+  #text-dialog #side-close { width: 40px; padding: 0; }
+  #side-close svg, #side-gear svg { width: 18px; height: 18px; flex: none; }
+  .side-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  .side-bar::-webkit-scrollbar { display: none; }
+  #side-style { flex: none; display: inline-flex; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; }
+  #text-dialog #side-style button { min-height: 34px; padding: 0 10px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-weight: 600; }
+  #text-dialog #side-style button + button { border-left: 1px solid var(--line); }
+  #text-dialog #side-style button[aria-checked="true"] { background: var(--key-on); color: var(--text); }
+  #text-dialog #side-gear { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; color: var(--muted); }
+  #side-gear-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  #text-dialog #side-gear[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  #side-opts { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); background: var(--bar); }
+  #side-opts[hidden] { display: none; }
+  #side-opts label { display: flex; flex-direction: column; gap: 3px; flex: 1 1 120px; min-width: 0; color: var(--muted); font-size: 11.5px; }
+  #side-opts select { width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--key); color: var(--text); font: 13.5px system-ui, -apple-system, "PingFang SC", sans-serif; }
+  #side-opts p { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+  #side-stale { flex: none; margin: 8px 8px 0; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--text); font-size: 12.5px; line-height: 1.45; }
+  #side-stale[hidden] { display: none; }
+  #side-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 14px 18px; -webkit-overflow-scrolling: touch; color: var(--text); font: 15px/1.62 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif; }
+  #side-empty { padding: 14px 2px; color: var(--muted); font-size: 13.5px; line-height: 1.65; }
+  #side-empty[hidden] { display: none; }
+  #side-log .sq { width: fit-content; max-width: 92%; margin: 16px 0 8px auto; padding: 8px 12px; border-radius: 14px 14px 4px 14px; background: var(--bubble, var(--key)); }
+  #side-log .sq.pending { opacity: 0.55; }
+  #side-log .sq-quote { display: -webkit-box; overflow: hidden; margin-bottom: 6px; padding-left: 9px; border-left: 3px solid var(--accent); color: var(--muted); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 6; -webkit-box-orient: vertical; }
+  #side-log .sq-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #side-log .sq-meta { margin-top: 3px; color: var(--muted); font-size: 11px; text-align: right; }
+  #side-log .sa { margin: 6px 0; overflow-wrap: anywhere; }
+  #side-log .sa:not(.md) { white-space: pre-wrap; }
+  #side-log .sa.live::after { content: "▍"; color: var(--accent); animation: vs-blink 1s steps(2) infinite; }
+  #side-log .stool { margin: 3px 0; color: var(--muted); font-size: 12.5px; }
+  #side-log .stool summary { display: flex; gap: 7px; min-width: 0; cursor: pointer; list-style: none; }
+  #side-log .stool summary::-webkit-details-marker { display: none; }
+  #side-log .stool summary::before { content: "▸"; flex: none; }
+  #side-log .stool[open] summary::before { content: "▾"; }
+  #side-log .stool-name { flex: none; color: var(--text); font-weight: 650; }
+  #side-log .stool.err .stool-name { color: var(--danger); }
+  #side-log .stool-text { min-width: 0; overflow: hidden; font: 12px/1.6 ui-monospace, "SF Mono", Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+  #side-log .stool pre { max-height: 260px; margin: 4px 0 6px; border-radius: 6px; font-size: 12px; }
+  #side-log .sd { margin: 2px 0 10px; color: var(--muted); font-size: 11.5px; }
+  #side-log .sd.err, #side-log .sn.err { color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
+  #side-log .sn { margin: 12px 0; color: var(--muted); font-size: 12px; text-align: center; }
+  #side-log .sn.fork { display: flex; align-items: center; gap: 8px; }
+  #side-log .sn.fork::before, #side-log .sn.fork::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+  #side-composer { flex: none; padding: 8px; border-top: 1px solid var(--line); background: var(--bar); }
+  #side-composer[hidden] { display: none; }
+  #side-quote { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 6px; padding: 6px 4px 6px 9px; border-left: 3px solid var(--accent); border-radius: 6px; background: var(--surface, var(--key)); }
+  #side-quote[hidden], #side-quick[hidden], #side-error[hidden] { display: none; }
+  #side-quote-text { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  #text-dialog #side-quote-x { flex: none; width: 30px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 17px; }
+  #side-quick { display: flex; gap: 6px; margin-bottom: 6px; }
+  #side-error { margin: 0 0 6px; color: var(--danger); font-size: 12.5px; line-height: 1.4; }
+  .side-row { display: flex; align-items: flex-end; gap: 6px; }
+  #side-input { flex: 1; min-width: 0; min-height: 40px; max-height: 40vh; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "PingFang SC", sans-serif; resize: none; }
+  #side-input:focus { outline: none; border-color: var(--accent); }
+  #text-dialog #side-send { min-width: 60px; border-color: var(--accent); background: var(--accent); color: #1f1e1d; }
+  #text-dialog #side-send:disabled { border-color: var(--line); background: var(--key); color: var(--muted); cursor: default; }
+  #text-dialog #side-stop { min-width: 60px; border-color: var(--danger); color: var(--danger); }
+  #text-dialog #text-ask[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  /* the bar over a selection: 问AI · 什么意思 · 为什么 */
+  #sel-pop { position: absolute; z-index: 9; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #262a35); box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); -webkit-user-select: none; user-select: none; animation: pop-in 0.12s ease-out; }
+  #sel-pop[hidden] { display: none; }
+  #text-dialog #sel-pop button { min-height: 38px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; font-size: 14px; white-space: nowrap; }
+  #text-dialog #sel-pop button:hover, #text-dialog #sel-pop button:active { background: var(--key-on); }
+  #text-dialog #sel-pop button:first-child { color: var(--accent); }
   #text-dialog.editing > :not(#composer) { display: none !important; }
   #text-dialog.editing #peek, #text-dialog.editing #jump-new, #text-dialog.editing #peek-toggle, #text-dialog.editing #composer-expand { display: none !important; }
   #text-dialog.editing #composer { flex: 1; min-height: 0; width: 100%; max-width: calc(var(--read-width) + 20px); margin: 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(3, minmax(0, 44px)) auto; grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "collapse count history mic attach send" "error error error error error error" "voice voice voice voice voice voice" "input input input input input input"; gap: 0 8px; align-items: center; padding: 6px 10px 8px; border-top: 0; background: var(--bg); }
@@ -845,6 +937,7 @@
       <a id="viewer-newtab" class="v-btn" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open the file itself in a new tab" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
       <button id="viewer-reload" type="button" class="v-btn" aria-label="Reload" title="Read the file again"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
     </div>
+    <a id="viewer-download" class="v-btn" aria-label="Download" title="Download the file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></a>
     <button id="viewer-close" type="button" class="v-btn v-word v-close">Close</button>
   </div>
   <div id="viewer-status" role="status" aria-live="polite" hidden></div>
@@ -855,6 +948,7 @@
     <a id="text-back" class="text-back" href="./" title="Detach: back to the session list (the session keeps running)" aria-label="Detach and return to the session list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span>Detach</span></a>
     <h2 id="text-heading" class="sr-only">Read</h2>
     <div class="text-tools" id="text-tools">
+      <button id="text-ask" type="button" aria-pressed="false" aria-controls="side" aria-label="Ask: a side branch answers questions about this conversation" title="Ask: a side branch answers questions about this conversation (or select text: 问AI · 什么意思 · 为什么)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v7a4 4 0 0 0 4 4h4"/><circle cx="6" cy="3" r="0.6"/><path d="M14 9h5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-1v2.5L15.5 19H14a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"/><path d="M16.2 12.4a1.3 1.3 0 1 1 1.6 1.3c-.4.1-.6.4-.6.8M17.2 16.4h.01"/></svg></button>
       <button id="text-files" type="button" aria-label="Files" title="Files: browse folders, insert a path into the message" aria-haspopup="dialog" aria-controls="files-dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
       <button id="text-scratch" type="button" aria-label="Scratch terminal" title="Scratch terminal over this view" aria-controls="scratch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m6.5 9 3 3-3 3M12 15h4"/></svg></button>
       <button id="text-copy" type="button" aria-label="Export" title="Export: the conversation as plain text, or view a file" aria-haspopup="menu" aria-controls="export-menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
@@ -907,6 +1001,42 @@
       <button id="composer-send" type="button" disabled>Send</button>
     </div>
   </div>
+  <aside id="side" aria-label="提问：从主对话分出的副会话" hidden>
+    <div id="side-grip" aria-hidden="true"></div>
+    <div class="side-head">
+      <button id="side-close" type="button" aria-label="关闭提问侧栏" title="关闭（分支保留）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      <div class="side-title"><b>提问</b><span id="side-state" role="status" aria-live="polite"></span></div>
+      <button id="side-new" type="button" title="删除这个分支（连同它的记录）；下一个问题从主对话当前位置重新分出" hidden>新分支</button>
+    </div>
+    <div class="side-bar">
+      <div id="side-style" role="radiogroup" aria-label="回答风格">
+        <button type="button" role="radio" data-style="chat" title="2–3 句，像聊天">对话</button><button type="button" role="radio" data-style="concise" title="结论加要点">简洁</button><button type="button" role="radio" data-style="detailed" title="直观、详细，配例子和图">直观详细</button><button type="button" role="radio" data-style="teach" title="从零讲起，逐步推导">教学级</button>
+      </div>
+      <button id="side-gear" type="button" aria-expanded="false" aria-controls="side-opts" title="Agent、模型和 effort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span id="side-gear-text"></span></button>
+    </div>
+    <div id="side-opts" hidden>
+      <label><span>Agent</span><select id="side-agent"></select></label>
+      <label><span>模型</span><select id="side-model"></select></label>
+      <label><span>Effort</span><select id="side-effort"></select></label>
+      <p>换 agent 会新开分支；换模型、effort 或风格时同一分支重启后继续。空闲 10 分钟后副会话休眠，下次提问自动接上。</p>
+    </div>
+    <div id="side-stale" hidden>主对话已更新：下一个问题会删除这个分支，从主对话当前位置重新分出。</div>
+    <div id="side-scroll">
+      <div id="side-empty">选中对话里的文字，点「问AI」「什么意思」「为什么」；或者直接在下面提问。<br>回答来自从主对话分出的副会话：它知道主对话的内容，但不会打扰或接管主对话。</div>
+      <div id="side-log"></div>
+    </div>
+    <div id="side-composer">
+      <div id="side-quote" hidden><span id="side-quote-text"></span><button id="side-quote-x" type="button" aria-label="去掉引用">×</button></div>
+      <div id="side-quick" hidden><button type="button" data-act="meaning">什么意思</button><button type="button" data-act="why">为什么</button></div>
+      <p id="side-error" role="alert" hidden></p>
+      <div class="side-row">
+        <textarea id="side-input" rows="1" maxlength="8000" placeholder="问点什么…" aria-label="提问" enterkeyhint="send" autocomplete="off"></textarea>
+        <button id="side-stop" type="button" hidden>停止</button>
+        <button id="side-send" type="button" disabled>发送</button>
+      </div>
+    </div>
+  </aside>
+  <div id="sel-pop" role="toolbar" aria-label="关于选中的文字" hidden><button type="button" data-act="ask">问AI</button><button type="button" data-act="meaning">什么意思</button><button type="button" data-act="why">为什么</button></div>
 </dialog>
 <div id="terminal-menu" role="menu" aria-label="Terminal clipboard actions" hidden>
   <button id="menu-copy" type="button" role="menuitem">Copy</button>
@@ -959,6 +1089,7 @@
   </div>
 </dialog>
 <script src="voice.js?v=20261130-voice3"></script>
-<script src="term.js?v=20261130-layout"></script>
+<script src="branch.js?v=20261206-branch"></script>
+<script src="term.js?v=20261206-branch"></script>
 </body>
 </html>
