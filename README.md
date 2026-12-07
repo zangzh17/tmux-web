@@ -340,6 +340,14 @@ the panel without a selection. It docks on the right of a wide screen (drag its 
 (›, or Esc, closes it; the branch stays). Answers stream in and are always rendered (Markdown, math, mermaid, file links); text
 selected in an answer can be asked about too.
 
+The file viewer has the same panel (the branch icon in its header, and the bar over text selected in a rendered Markdown file
+or in code). It is the same panel and the same branch: while the viewer is open the panel moves into it (docked beside the file
+on a wide screen; on a phone a panel that was open closes, so the file just opened is not covered, and opens again when the
+viewer closes), and goes back to the Read view, answers and all, when the viewer is closed. A question asked there names the
+file: a chip **正在看 <name>** above the box (× takes it off until the viewer is closed) sends its path, so the branch is told
+「关于文件 <path> 中的这段内容：> …」 or 「（我正在看文件 <path>）」 and can read the file itself. Over the terminal (the Read view
+closed) the viewer offers the panel when an agent runs in the session; it closes with the viewer.
+
 * **A branch, not the main agent.** The first question starts a second agent on a copy of the conversation: Claude from Claude
   is `claude -p --resume <main> --fork-session` (the whole conversation, read from Claude's prompt cache: a fork of a 66k-token
   conversation cost a 3k-token cache write in testing); any other pairing (agy has no fork; or Claude asked about an agy
@@ -365,8 +373,8 @@ selected in an answer can be asked about too.
   system prompt; changing model, effort or style restarts the agent on the same branch, changing the agent starts a new
   branch. Kept per person in `/api/prefs` (`branch.agent|claudeModel|geminiModel|effort|style`).
 * API (`branch.mjs`): `GET /api/sessions/:id/branch?instance=&gen=&rev=` (what changed in the panel since; `view` access),
-  `POST /api/sessions/:id/branch {instance, action: ask|meaning|why, text, quote, agent: main|claude|gemini, model, effort,
-  style}`, `POST …/branch/stop {instance}`, `DELETE …/branch {instance}` (full access), `GET /api/branch/options`. What the
+  `POST /api/sessions/:id/branch {instance, action: ask|meaning|why, text, quote, file, agent: main|claude|gemini, model,
+  effort, style}` (`file`: the absolute path of the file asked about, from the viewer), `POST …/branch/stop {instance}`, `DELETE …/branch {instance}` (full access), `GET /api/branch/options`. What the
   panel shows is kept by the API (not read back from the agents' records) in `TMUX_WEB_BRANCHES` (default
   `~/.local/state/tmux-web/branches.json`, mode 600), with each branch's conversation id so it can still be deleted after a
   restart; branches of sessions that are gone, or untouched for three days, are deleted every ten minutes.

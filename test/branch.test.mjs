@@ -128,6 +128,38 @@ test('branch: forks the pane conversation, streams answers, stays while the main
     assert.deepEqual([tool.name, tool.text, tool.out], ['Bash', 'ls -la', 'file1\nfile2']);
     assert.equal(entries.at(-1).cost, 0.0125, 'the cost of this turn, not of the process so far');
 
+    // asked from the file viewer: the question names the file (an absolute path on one line; anything else is dropped)
+    const lastTurn = () => lines().filter((l) => l.turn).at(-1).turn;
+    const lastQ = () => entries.filter((e) => e.k === 'q').at(-1);
+    r = await ask({ action: 'why', quote: 'x = 2', file: '/home/u/notes/plan.md', style: 'chat', effort: 'low' });
+    assert.equal(r.status, 200);
+    await settle();
+    assert.equal(lastTurn(), '关于文件 /home/u/notes/plan.md 中的这段内容：\n> x = 2\n\n为什么？');
+    assert.equal(lastQ().file, '/home/u/notes/plan.md');
+    r = await ask({ action: 'ask', text: 'Summarize it', file: '/home/u/notes/plan.md', style: 'chat', effort: 'low' });
+    await settle();
+    assert.equal(lastTurn(), '（我正在看文件 /home/u/notes/plan.md）\n\nSummarize it');
+    // a quote from the conversation, or from an answer in the panel, while a file is open: the file is only named
+    r = await ask({ action: 'why', quote: 'monoid', from: 'main', file: '/home/u/notes/plan.md', style: 'chat', effort: 'low' });
+    await settle();
+    assert.equal(lastTurn(), '（我正在看文件 /home/u/notes/plan.md）\n\n关于主对话中的这段内容：\n> monoid\n\n为什么？');
+    assert.equal(lastQ().from, undefined);
+    r = await ask({ action: 'meaning', quote: 'cache write', from: 'answer', style: 'chat', effort: 'low' });
+    await settle();
+    assert.equal(lastTurn(), '关于你前面回答中的这段内容：\n> cache write\n\n这段是什么意思？');
+    assert.equal(lastQ().from, 'answer');
+    r = await ask({ action: 'why', quote: 'x', from: 'file', style: 'chat', effort: 'low' });
+    await settle();
+    assert.equal(lastTurn(), '关于主对话中的这段内容：\n> x\n\n为什么？', 'from a file, but no file named: as before');
+    for (const file of ['notes/plan.md', '/x\ny.md', 42]) {
+      r = await ask({ action: 'ask', text: 'Plain', file, style: 'chat', effort: 'low' });
+      assert.equal(r.status, 200);
+      await settle();
+      assert.equal(lastTurn(), 'Plain');
+      assert.ok(!('file' in lastQ()));
+    }
+    assert.equal(lines().filter((l) => l.args).length, 1, 'still the same process');
+
     // another style: the same branch, restarted with --resume (no fork) and the new style
     r = await ask({ action: 'why', style: 'teach', effort: 'low' });
     b = await settle();

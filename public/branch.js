@@ -4,8 +4,11 @@
 // It shows the branch's questions and answers (rendered like the conversation: Markdown, math, mermaid, file links), streaming
 // while the agent writes, and offers the agent (Claude or agy), model, effort and answer style. term.js calls
 // window.tmuxBranch(deps) once and hands over what it already has (the renderer, the session, the main conversation's state).
+// The file viewer (a dialog over the Read view, or over the terminal) has the same panel: while a file is shown the panel and the
+// selection bar move into the viewer, and back when it closes. A question asked there names the file (a chip in the composer,
+// which can be taken off), so the branch can read it.
 window.tmuxBranch = (deps) => {
-  const { dialog, output, coarse, session, main, libs } = deps;
+  const { coarse, session, libs } = deps;
   const $ = (id) => document.getElementById(id);
   const $side = $('side');
   const $pop = $('sel-pop');
@@ -28,13 +31,22 @@ window.tmuxBranch = (deps) => {
   const $model = $('side-model');
   const $effort = $('side-effort');
   const $new = $('side-new');
-  const $toggle = $('text-ask');
+  const $file = $('side-file');
+  const $fileName = $('side-file-name');
+  // where the panel is: the Read view, or the file viewer over it
+  const hosts = { read: { name: 'read', dialog: deps.dialog, output: deps.output, scroll: $('text-scroll'), toggle: $('text-ask') } };
+  if (deps.viewer) hosts.viewer = { name: 'viewer', dialog: deps.viewer.dialog, output: deps.viewer.body, scroll: deps.viewer.body, toggle: $('viewer-ask') };
+  let host = hosts.read;
+  const inViewer = () => host.name === 'viewer';
+  const viewedFile = () => (inViewer() ? deps.viewer.file() : null);
+  // the main conversation: what the Read view knows; over the terminal, only which agent runs in the session
+  const main = () => deps.main() || (inViewer() && deps.viewer.agent?.() ? { agent: deps.viewer.agent(), stamp: '' } : null);
   const enc = encodeURIComponent;
   const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const timeout = (ms) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
 
   const st = { open: false, available: false, gen: 0, rev: 0, entries: [], nodes: [], running: false, alive: false, base: null, agent: null,
-    timer: null, quote: '', sending: false, options: null, polling: false };
+    timer: null, quote: '', quoteFrom: 'main', quoteFile: '', sending: false, options: null, polling: false, fileOff: '', reopen: false };
 
   // ---- settings: per person (the server's prefs, `branch.*`), this browser's copy first
   const DEFAULTS = { agent: 'main', claudeModel: 'same', geminiModel: 'default', effort: 'medium', style: 'concise' };
@@ -121,6 +133,7 @@ window.tmuxBranch = (deps) => {
   function renderEntry(e) {
     if (e.k === 'q') {
       const box = make('div', 'sq');
+      if (e.file) { const f = make('div', 'sq-file', `${e.quote && e.from === 'file' ? '文件' : '正在看'} · ${e.file.split('/').pop()}`); f.title = e.file; box.append(f); }
       if (e.quote) box.append(make('div', 'sq-quote', e.quote));
       box.append(make('div', 'sq-text', e.text || ACTION_LABELS[e.action] || ''));
       const meta = [STYLE_LABELS[e.style], e.agent === 'gemini' ? 'agy' : null, e.model, e.effort].filter(Boolean).join(' · ');
@@ -225,13 +238,16 @@ window.tmuxBranch = (deps) => {
     st.sending = true;
     showState();
     const quote = st.quote;
-    const pendingNode = renderEntry({ k: 'q', text, quote, action, style: settings.style });
+    const from = quote ? st.quoteFrom : 'main';
+    // a quote from a file goes with that file (even with its chip off, or another file on screen now)
+    const file = (quote && from === 'file' ? st.quoteFile : fileOn()?.path) || '';
+    const pendingNode = renderEntry({ k: 'q', text, quote, file, from, action, style: settings.style });
     pendingNode.classList.add('pending');
     $log.append(pendingNode);
     $empty.hidden = true;
     toBottom();
     try {
-      await post('branch', { action, text, quote, ...request() });
+      await post('branch', { action, text, quote, from, ...(file ? { file } : {}), ...request() });
       if (action === 'ask') { $input.value = ''; saveDraft(); autoGrow(); }
       setQuote('');
     } catch (error) {
@@ -268,32 +284,47 @@ window.tmuxBranch = (deps) => {
   function saveDraftSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 500); }
 
   // ---- the quote: the text selected in the conversation, sent along with the question
-  function setQuote(text) {
+  function setQuote(text, from = 'main', file = '') {
     st.quote = (text || '').slice(0, 6000);
+    st.quoteFrom = from;
+    st.quoteFile = file;
     $quote.hidden = !st.quote;
     $quoteText.textContent = st.quote;
     for (const b of $('side-quick').querySelectorAll('button')) b.disabled = !st.quote;
     $('side-quick').hidden = !st.quote;
   }
   $('side-quote-x').addEventListener('click', () => setQuote(''));
+  // the file on screen in the viewer: named in the question unless taken off (for this file)
+  const fileOn = () => { const f = viewedFile(); return f && f.path !== st.fileOff ? f : null; };
+  function showFile() {
+    const f = fileOn();
+    $file.hidden = !f;
+    $fileName.textContent = f ? f.name : '';
+    $file.title = f ? `问题会带上这个文件的路径：${f.path}` : '';
+    $input.placeholder = f ? `关于 ${f.name}，问点什么…` : '问点什么…';
+  }
+  $('side-file-x').addEventListener('click', () => { st.fileOff = viewedFile()?.path || ''; showFile(); });
   $('side-quick').addEventListener('click', (e) => { const b = e.target.closest('button[data-act]'); if (b && st.quote) void ask(b.dataset.act, $input.value.trim()); });
 
   // ---- panel open / closed; docked on the right of a wide screen, over the whole view on a narrow one
   const docked = () => innerWidth >= 900;
   function layout() {
-    dialog.classList.toggle('side-docked', st.open && docked());
+    host.dialog.classList.toggle('side-docked', st.open && docked());
     const w = Math.round(Math.min(Math.max(+(localStorage.getItem('tmuxweb.sideWidth') || 0) || 440, 320), innerWidth * 0.6));
-    dialog.style.setProperty('--side-w', `${w}px`);
+    host.dialog.style.setProperty('--side-w', `${w}px`);
   }
+  const availableHere = () => st.available || (inViewer() && !!deps.viewer.agent?.());
   addEventListener('resize', () => { if (st.open) layout(); });
   function open({ focus = !coarse } = {}) {
-    if (!st.available) return;
+    if (!availableHere()) return;
     const wasOpen = st.open;
     st.open = true;
+    st.reopen = false;
     $side.hidden = false;
-    dialog.classList.add('side-open');
-    $toggle?.setAttribute('aria-pressed', 'true');
+    host.dialog.classList.add('side-open');
+    host.toggle?.setAttribute('aria-pressed', 'true');
     layout();
+    showFile();
     if (!wasOpen) {
       if (!libs.ready()) void libs.load().then(() => { st.gen = 0; st.rev = 0; void poll(); }).catch(() => {}); // rendered even when the view is not
       try { const d = localStorage.getItem(draftKey()); if (d && !$input.value) $input.value = d; } catch { /* private mode */ }
@@ -312,14 +343,55 @@ window.tmuxBranch = (deps) => {
     clearTimeout(st.timer);
     st.timer = null;
     $side.hidden = true;
-    dialog.classList.remove('side-open', 'side-docked');
-    $toggle?.setAttribute('aria-pressed', 'false');
+    host.dialog.classList.remove('side-open', 'side-docked');
+    host.toggle?.setAttribute('aria-pressed', 'false');
     saveDraft();
-    if (document.activeElement && $side.contains(document.activeElement)) $toggle?.focus({ preventScroll: true });
+    if (document.activeElement && $side.contains(document.activeElement)) host.toggle?.focus({ preventScroll: true });
   }
   $('side-close').addEventListener('click', close);
-  $toggle?.addEventListener('click', () => (st.open ? close() : open()));
-  dialog.addEventListener('cancel', (e) => { if (st.open && !e.defaultPrevented) { e.preventDefault(); close(); } });
+  for (const h of Object.values(hosts)) {
+    h.toggle?.addEventListener('click', () => (st.open ? close() : open()));
+    h.dialog.addEventListener('cancel', (e) => { if (h === host && st.open && !e.defaultPrevented) { e.preventDefault(); close(); } });
+  }
+  // the panel and the selection bar go where the reading is: into the viewer while it shows a file, back after
+  function moveTo(name) {
+    const h = hosts[name];
+    if (!h || h === host) return;
+    const wasOpen = st.open;
+    host.dialog.classList.remove('side-open', 'side-docked');
+    host.toggle?.setAttribute('aria-pressed', 'false');
+    hidePop();
+    host = h;
+    h.dialog.append($side, $pop);
+    if (wasOpen) { h.dialog.classList.add('side-open'); h.toggle?.setAttribute('aria-pressed', 'true'); layout(); }
+    showFile();
+    syncToggles();
+    showSettings();
+  }
+  function viewerOpened() {
+    if (!hosts.viewer || inViewer()) { viewerFile(); return; }
+    // a wide screen keeps the panel open beside the file; on a phone it would cover the file just opened (often from a link in
+    // the panel itself): it closes, and opens again when the viewer is closed
+    if (st.open && !docked()) { close(); st.reopen = true; }
+    moveTo('viewer');
+  }
+  function viewerClosed() {
+    if (!inViewer()) return;
+    st.fileOff = ''; // the next file opened gets its chip
+    moveTo('read');
+    const reopen = st.reopen;
+    st.reopen = false;
+    if (!deps.dialog.open || !st.available) close(); // the viewer was over the terminal: the panel closes with it
+    else if (reopen && !st.open) open({ focus: false });
+  }
+  function viewerFile() { if (inViewer()) { showFile(); hidePop(); } }
+  // The viewer's own open/closed state decides, as soon as it changes: its `close` event comes as a task of its own, which a
+  // busy page can run seconds later (seen in testing), and until then the panel would sit in a closed dialog.
+  if (hosts.viewer) new MutationObserver(() => (hosts.viewer.dialog.open ? viewerOpened() : viewerClosed())).observe(hosts.viewer.dialog, { attributes: true, attributeFilter: ['open'] });
+  function syncToggles() {
+    if (hosts.read.toggle) hosts.read.toggle.hidden = !st.available;
+    if (hosts.viewer?.toggle) hosts.viewer.toggle.hidden = !(st.available || deps.viewer.agent?.());
+  }
   // desktop: drag the panel's left edge to make it wider or narrower
   const $grip = $('side-grip');
   $grip.addEventListener('pointerdown', (e) => {
@@ -328,7 +400,7 @@ window.tmuxBranch = (deps) => {
     $grip.setPointerCapture(e.pointerId);
     const move = (ev) => {
       const w = Math.round(Math.min(Math.max(innerWidth - ev.clientX, 320), innerWidth * 0.6));
-      dialog.style.setProperty('--side-w', `${w}px`);
+      host.dialog.style.setProperty('--side-w', `${w}px`);
       try { localStorage.setItem('tmuxweb.sideWidth', String(w)); } catch { /* private mode */ }
     };
     const up = () => { $grip.removeEventListener('pointermove', move); $grip.removeEventListener('pointerup', up); $grip.removeEventListener('pointercancel', up); };
@@ -352,6 +424,7 @@ window.tmuxBranch = (deps) => {
 
   // ---- the bar over a selection: 问AI · 什么意思 · 为什么
   let selText = '';
+  let selFrom = { from: 'main', file: '' };
   let popTimer = null;
   let pressing = false; // a finger or the mouse is on the bar: a selection cleared by that tap must not hide it first
   let mouseDown = false;
@@ -362,18 +435,19 @@ window.tmuxBranch = (deps) => {
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
     const range = sel.getRangeAt(0);
     const where = range.commonAncestorContainer;
-    if (!output.contains(where) && !$log.contains(where)) return null;
+    if (!host.output.contains(where) && !$log.contains(where)) return null;
     const text = sel.toString().replace(/\n{3,}/g, '\n\n').trim();
-    return text ? { text, range } : null;
+    const from = $log.contains(where) ? 'answer' : inViewer() ? 'file' : 'main';
+    return text ? { text, range, from, file: from === 'file' ? viewedFile()?.path || '' : '' } : null;
   }
   function hidePop() { $pop.hidden = true; }
   function placePop(range) {
     const rects = [...range.getClientRects()].filter((r) => r.width || r.height);
     const first = rects[0] || range.getBoundingClientRect();
     const last = rects.at(-1) || first;
-    const box = dialog.getBoundingClientRect();
+    const box = host.dialog.getBoundingClientRect();
     // only over the text that scrolls (never over the toolbar or the message box), and not at all once the selection is out of sight
-    const area = ($log.contains(range.commonAncestorContainer) ? $scroll : $('text-scroll')).getBoundingClientRect();
+    const area = ($log.contains(range.commonAncestorContainer) ? $scroll : host.scroll).getBoundingClientRect();
     if (last.bottom < area.top + 4 || first.top > area.bottom - 4) { hidePop(); return; }
     $pop.hidden = false;
     const w = $pop.offsetWidth, h = $pop.offsetHeight;
@@ -388,15 +462,16 @@ window.tmuxBranch = (deps) => {
     $pop.style.left = `${Math.round(left - box.left)}px`;
   }
   function updatePop() {
-    if (!dialog.open || !st.available || session().readOnly || mouseDown) { if (!pressing) hidePop(); return; }
+    if (!host.dialog.open || !availableHere() || session().readOnly || mouseDown) { if (!pressing) hidePop(); return; }
     const sel = selectionNow();
     if (!sel) { if (!pressing) hidePop(); return; }
     selText = sel.text.slice(0, 6000);
+    selFrom = { from: sel.from, file: sel.file };
     placePop(sel.range);
   }
   function schedulePop(ms) { clearTimeout(popTimer); popTimer = setTimeout(updatePop, ms); }
   document.addEventListener('selectionchange', () => schedulePop(coarse ? 400 : 200));
-  for (const box of [$('text-scroll'), $scroll]) box.addEventListener('scroll', () => { if (!$pop.hidden) schedulePop(60); }, { passive: true });
+  for (const box of [...new Set(Object.values(hosts).map((h) => h.scroll)), $scroll]) box.addEventListener('scroll', () => { if (!$pop.hidden) schedulePop(60); }, { passive: true });
   $pop.addEventListener('pointerdown', (e) => { pressing = true; e.preventDefault(); }); // the selection stays (on a computer)
   const release = () => setTimeout(() => { pressing = false; }, 600);
   $pop.addEventListener('pointerup', release);
@@ -410,7 +485,7 @@ window.tmuxBranch = (deps) => {
     hidePop();
     getSelection()?.removeAllRanges();
     open({ focus: false });
-    setQuote(text);
+    setQuote(text, selFrom.from, selFrom.file);
     if (act === 'ask') $input.focus({ preventScroll: true });
     else void ask(act, '');
   });
@@ -418,11 +493,12 @@ window.tmuxBranch = (deps) => {
   // ---- what term.js tells it
   function setAvailable(on) {
     st.available = on;
-    if ($toggle) $toggle.hidden = !on;
-    if (!on) { close(); hidePop(); }
+    syncToggles();
+    if (!availableHere()) { close(); hidePop(); }
     else showSettings();
   }
   function reset() { // the Read view closed
+    if (inViewer()) { if (!availableHere()) close(); return; } // the viewer stays open over the terminal: the panel stays with it
     close();
     hidePop();
     setQuote('');
@@ -435,6 +511,7 @@ window.tmuxBranch = (deps) => {
     $empty.hidden = false;
   }
   setQuote('');
+  showFile();
   showSettings();
-  return { open, close, reset, setAvailable, isOpen: () => st.open, mainChanged: () => { if (st.open) showState(); } };
+  return { open, close, reset, setAvailable, viewerOpened, viewerClosed, viewerFile, agentChanged: syncToggles, isOpen: () => st.open, mainChanged: () => { if (st.open) showState(); } };
 };

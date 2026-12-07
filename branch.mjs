@@ -85,16 +85,24 @@ function rolePrompt(b, style) {
     '- 不要修改主分支正在处理的文件，不要提交、推送、部署或重启任何服务，除非用户在这里明确要求。',
     '- 侧栏会渲染 Markdown、LaTeX 公式（$…$、$$…$$）和 ```mermaid 代码块（画成图）；需要时就用。提到本机文件时写出完整路径，侧栏会把它变成可打开的链接。',
     '- 用用户提问的语言回答（通常是中文）。',
+    '- 用户也会在侧栏里看本机的文件（Markdown、代码等）时提问：问题里会写出文件的完整路径，需要时直接读那个文件。',
   ];
   if (b.handoff) lines.push(`- 主对话的记录（Markdown，较新的部分）在 ${b.handoff}。需要上下文时读它；文件大时先 grep 或只读末尾。`);
   lines.push('', `回答风格：${STYLES[style]?.prompt || STYLES.concise.prompt}`);
   return lines.join('\n');
 }
+// The question as the agent gets it. The quote is from the main conversation, from the file being read (asked from the viewer),
+// or from one of the branch's own answers; a file being read and not quoted is named before the question.
 function questionText(input) {
   const ask = input.action === 'ask' ? input.text : [ACTIONS[input.action], input.text].filter(Boolean).join('\n');
-  if (!input.quote) return ask;
-  return `关于主对话中的这段内容：\n${input.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${ask}`;
+  const fromFile = !!input.quote && !!input.file && input.from === 'file';
+  const head = input.file && !fromFile ? `（我正在看文件 ${input.file}）\n\n` : '';
+  if (!input.quote) return head + ask;
+  const where = fromFile ? `文件 ${input.file} 中的这段内容` : input.from === 'answer' ? '你前面回答中的这段内容' : '主对话中的这段内容';
+  return `${head}关于${where}：\n${input.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${ask}`;
 }
+// the file the question is about (asked from the file viewer): an absolute path, one line
+const fileOf = (v) => (typeof v === 'string' && v.length <= 1024 && /^\/[^\0-\x1f\x7f]*$/.test(v) ? v : '');
 
 export function createBranches(opts) {
   const {
@@ -371,6 +379,8 @@ export function createBranches(opts) {
       const action = Object.hasOwn(ACTIONS, input.action) ? input.action : 'ask';
       const text = typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim() : '';
       const quote = typeof input.quote === 'string' ? input.quote.replace(/\r\n?/g, '\n').trim().slice(0, QUOTE_MAX) : '';
+      const file = fileOf(input.file);
+      const from = ['main', 'file', 'answer'].includes(input.from) ? input.from : file ? 'file' : 'main';
       if (text.length > TEXT_MAX) return { status: 400, body: { error: 'the question is too long' } };
       if (action === 'ask' && !text) return { status: 400, body: { error: 'nothing asked' } };
       const style = Object.hasOwn(STYLES, input.style) ? input.style : 'concise';
@@ -417,13 +427,13 @@ export function createBranches(opts) {
         if (resumed && b.log.some((e) => e.k === 'q')) note(b, '副会话已重新启动（同一分支）', { quiet: true });
       }
       b.settings = settings;
-      let message = questionText({ action, text, quote });
+      let message = questionText({ action, text, quote, file, from });
       if (b.agent !== 'claude') { // agy has no system prompt of its own: the first message says what a branch is, later ones the style
         message = !p.sentRole && !b.conv ? `[分支说明]\n${rolePrompt(b, style)}\n[/分支说明]\n\n${message}` : `[回答风格：${STYLES[style].prompt}]\n\n${message}`;
         p.sentRole = true;
       }
       const line = b.agent === 'claude' ? { type: 'user', message: { role: 'user', content: message } } : { event: 'user', message: { role: 'user', content: message } };
-      push(b, { k: 'q', text, quote, action, style, model: model || (b.agent === 'claude' && m.agent === 'claude' ? m.model || '' : ''), effort, agent: b.agent });
+      push(b, { k: 'q', text, quote, ...(file ? { file } : {}), ...(quote && from !== 'main' ? { from } : {}), action, style, model: model || (b.agent === 'claude' && m.agent === 'claude' ? m.model || '' : ''), effort, agent: b.agent });
       b.running = true;
       b.used = Date.now();
       clearTimeout(p.idle);

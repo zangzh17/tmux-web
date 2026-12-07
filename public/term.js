@@ -2551,7 +2551,7 @@
       if (mine) lastRow = mine;
       const agent = mine ? mine.agent ?? (mine.claude ?? /claude/i.test(mine.command || '') ? 'claude' : null) : null;
       const running = !!agent; // Claude or Gemini: either way `claude` must not be typed into it
-      if (claudeHere !== running || agentHere !== agent) { claudeHere = running; agentHere = agent; applyMode(); }
+      if (claudeHere !== running || agentHere !== agent) { claudeHere = running; agentHere = agent; applyMode(); branchPanel?.agentChanged(); }
       return running;
     } catch { return null; }
   }
@@ -3621,6 +3621,7 @@
       if (!readOnly) void findScratch().then((left) => { if (left && !scratch) { adoptScratch(left); if (store.get('scratchShown') === '1') restoreScratch(); } });
       claudeHere = await isClaudePane(session);
       applyMode();
+      branchPanel?.agentChanged();
       if (claudeHere) {
         await Promise.race([prefs.ready, new Promise((resolve) => setTimeout(resolve, 1500))]);
         const view = prefs.get('view');
@@ -3909,6 +3910,7 @@
     viewer.source = false;
     viewer.fit = true;
     if (!$viewer.open) { $viewer.showModal(); $viewerBody.focus({ preventScroll: true }); }
+    branchPanel?.viewerOpened();
     await renderViewer(back?.scroll);
   }
   async function renderViewer(scrollTo = null) {
@@ -4340,6 +4342,7 @@
     viewer.toggleFit = null;
     dropSaved();
     $viewerBody.replaceChildren(); // stops a video, drops a page
+    branchPanel?.viewerClosed();
   });
 
   // ---- the Ask panel (branch.js): a side branch of the conversation answers questions about it
@@ -4348,6 +4351,9 @@
     session: () => ({ id: sessionId, instance: sessionInstance, readOnly }),
     main: () => (mode === 'chat' ? { agent: chatAgent, stamp: chat.file ? `${chat.file}:${chat.total}` : '' } : null),
     libs: { load: loadLibs, ready: libsReady, markdown, renderMermaid, applyFileLinks, openFileLink, copyText },
+    // the file viewer: the panel moves in while it is open; over the terminal the session's agent is all that is known
+    viewer: { dialog: $viewer, body: $viewerBody, file: () => (viewer.file ? { path: viewer.file.path, name: viewer.file.name } : null),
+      agent: () => (claudeHere === true ? (agentHere === 'gemini' ? 'gemini' : 'claude') : null) },
   }) : null;
 
   void connect();
