@@ -191,7 +191,7 @@ test('a stale instance, an unknown session or a malformed ID never receives inpu
 
 test('a pane that is not running Claude answers 409 and gets nothing', async () => {
   const res = await input({ text: 'hi' }, {}, plain);
-  assert.deepEqual([res.status, res.body], [409, { error: 'no Claude or Gemini in this pane' }]);
+  assert.deepEqual([res.status, res.body], [409, { error: 'no coding agent in this pane' }]);
   assert.equal((await input({ key: 'Enter' }, {}, plain)).status, 409);
   await delay(150);
   assert.ok(!api.tmux('capture-pane', '-p', '-t', plain.id).includes('hi'), 'cat never saw the text');

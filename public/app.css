@@ -413,8 +413,8 @@ body.off #create, body.off #list-bar, body.off #list, body.off .foot, body.off #
    the list's filter by kind, and the usage panel's two tabs */
 .card.kind-claude { --accent: var(--claude); --ag: var(--claude); }
 .card.kind-gemini { --accent: var(--gemini); --ag: var(--gemini); }
-.card.kind-claude, .card.kind-gemini { position: relative; overflow: hidden; }
-.card.kind-claude::before, .card.kind-gemini::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--ag); }
+.card.kind-codex, .card.kind-claude, .card.kind-gemini { position: relative; overflow: hidden; }
+.card.kind-codex::before, .card.kind-claude::before, .card.kind-gemini::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--ag); }
 .card.kind-gemini::before { background: linear-gradient(180deg, var(--gemini), var(--gemini2)); }
 .agent-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--ag) 13%, transparent); color: var(--ag); font-size: 0.75rem; font-weight: 680; letter-spacing: 0.01em; }
 .agent-tag.claude { --ag: var(--claude); }
@@ -436,7 +436,7 @@ body.off #create, body.off #list-bar, body.off #list, body.off .foot, body.off #
   .kind-filter button { flex: 1 0 auto; justify-content: center; }
 }
 .link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-.usage-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin: 2px 0 10px; padding: 3px; border: 1px solid var(--border); border-radius: 14px; background: var(--peek-bg); }
+.usage-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; margin: 2px 0 10px; padding: 3px; border: 1px solid var(--border); border-radius: 14px; background: var(--peek-bg); }
 .usage-tab { --ag: var(--claude); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 7px 12px 8px; border: 0; border-radius: 11px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
 .usage-tab.gemini { --ag: var(--gemini); }
 .usage-tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(16 24 40 / 14%), inset 0 -2px 0 var(--ag); }
@@ -511,3 +511,15 @@ body.off #create, body.off #list-bar, body.off #list, body.off .foot, body.off #
 .voice-detail td.n { text-align: right; }
 .voice-detail tr.zero td { color: var(--muted); }
 .voice-detail p { margin: 6px 0 0; color: var(--muted); }
+
+:root { --codex: #087e67; }
+@media (prefers-color-scheme: dark) { :root { --codex: #61dab4; } }
+.card.kind-codex, .agent-tag.codex, .usage-tab.codex, [data-provider="codex"] .gq-card { --ag: var(--codex); --accent: var(--codex); }
+.agent-tag.codex { background: color-mix(in srgb, var(--codex) 12%, transparent); }
+.usage-pill[data-lead="codex"] .agent-glyph { color: var(--codex); }
+@media (max-width: 480px) {
+  .usage-tabs .usage-tab { padding: 8px 3px 8px 5px; }
+  .usage-tab-name { font-size: .78rem; gap: 3px; }
+  .usage-tab-name .agent-glyph { display: none; }
+  .usage-tabs .usage-pin { top: 14px; right: 0; width: 26px; }
+}

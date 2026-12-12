@@ -87,8 +87,8 @@
 
   // The coding agents a session can run (api/sessions `agent`): each has its color (--claude, --gemini) and mark on the cards,
   // the list's filter and the usage panel; a session running neither is a plain terminal.
-  const AGENTS = { claude: { label: 'Claude', glyph: '✻' }, gemini: { label: 'Gemini', glyph: '✦' } };
-  // The list's two tabs: the sessions running now, and the stash (api/stash: Claude and Gemini sessions set aside)
+  const AGENTS = { codex: { label: 'Codex', glyph: '⬡' }, claude: { label: 'Claude', glyph: '✻' }, gemini: { label: 'Gemini', glyph: '✦' } };
+  // The list's two tabs: the sessions running now, and the stash (api/stash: Coding sessions set aside)
   const KINDS = [
     { key: 'active', label: 'Active', glyph: '●' },
     { key: 'stashed', label: 'Stashed', glyph: '⏸' },
@@ -149,7 +149,7 @@
     if (compacted) {
       const meter = el('span', 'ctx compacted', 'ctx compacted');
       meter.prepend(el('span', 'ctx-bar'));
-      meter.title = 'Claude just compacted this conversation; the size shows again after its next answer';
+      meter.title = `${who} just compacted this conversation. The size shows again after its next answer`;
       return meter;
     }
     const pct = Math.min(100, Math.round((used / window) * 100));
@@ -306,7 +306,7 @@
       if (k.glyph) b.append(el('span', 'kind-glyph', k.glyph));
       b.append(document.createTextNode(k.label), el('span', 'count', String(count[k.key])));
       b.setAttribute('aria-pressed', String(kindFilter === k.key));
-      b.title = k.key === 'active' ? 'The sessions running now' : 'Claude and Gemini sessions set aside: resume, fork or rename one';
+      b.title = k.key === 'active' ? 'The sessions running now' : 'Coding sessions set aside: resume, fork or rename one';
       b.addEventListener('click', () => setKind(k.key));
       return b;
     }));
@@ -352,7 +352,7 @@
     return menuItem('Fork', `A new session on a copy of this ${AGENTS[agent].label} conversation`, async (b) => {
       if (b.disabled) return;
       b.disabled = true;
-      say(b, 'Forking…', agent === 'gemini' ? 'Starting agy, then /fork (a few seconds)' : 'Starting Claude');
+      say(b, 'Forking…', agent === 'gemini' ? 'Starting agy, then /fork (a few seconds)' : `Starting ${AGENTS[agent].label}`);
       const res = await post(url, body).catch(() => null);
       if (res?.ok) { openTerm(await res.json()); return; }
       b.disabled = false;
@@ -365,19 +365,20 @@
     const who = AGENTS[kindOf(s)].label;
     let armed = false;
     showMenu(button, [forkItem(`api/sessions/${encodeURIComponent(s.id)}/fork`, kindOf(s), { instance: s.instance }),
-      menuItem(`Switch to ${kindOf(s) === 'claude' ? 'Gemini' : 'Claude'}`, `This session goes on with ${kindOf(s) === 'claude' ? 'agy' : 'Claude'}, given the conversation so far`, async (b) => {
+      ...Object.keys(AGENTS).filter(key => key !== kindOf(s)).map(to =>
+        menuItem(`Switch to ${AGENTS[to].label}`, 'Continue with the conversation so far', async (b) => {
         if (b.disabled) return;
-        const other = kindOf(s) === 'claude' ? 'agy' : 'Claude';
+        const other = AGENTS[to].label;
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.classList.add('armed'); say(b, 'Tap again to switch', `${who} is told to /exit (Esc first if it is working), then ${other} starts here and reads the conversation`); return; }
         b.disabled = true;
         say(b, 'Switching…', `Writing out the conversation, waiting for ${who} to quit`);
-        const res = await post(`api/sessions/${encodeURIComponent(s.id)}/switch`, { instance: s.instance }).catch(() => null);
+        const res = await post(`api/sessions/${encodeURIComponent(s.id)}/switch`, { instance: s.instance, to }).catch(() => null);
         if (res?.ok) { openTerm({ ...(await res.json()), name: s.name }); return; }
         b.disabled = false;
         delete b.dataset.armed;
         b.classList.remove('armed');
         say(b, 'Switch failed', res ? await errorOf(res) : 'No connection');
-      }),
+      })),
       menuItem('Stash', `Quit ${who} here and keep it under Stashed`, async (b) => {
         if (b.disabled) return;
         if (!armed) { armed = true; b.classList.add('armed'); say(b, 'Tap again to stash', `${who} is told to /exit (Esc first if it is working)`); return; }
@@ -410,7 +411,7 @@
         $renameInput.focus();
         $renameInput.select();
       }),
-      menuItem('Forget', 'Drop it from this list (the conversation stays where Claude or agy keep it)', async (b) => {
+      menuItem('Forget', 'Drop it from this list (the conversation stays on disk)', async (b) => {
         if (b.disabled) return;
         if (!armed) { armed = true; b.classList.add('armed'); say(b, 'Tap again to forget', `${e.name} leaves the stash`); return; }
         b.disabled = true;
@@ -432,7 +433,7 @@
   function renderStash(now) {
     if (!stash.length) {
       const li = el('li', 'empty');
-      li.textContent = 'Nothing stashed. Stash a Claude or Gemini session from its ⋯ menu to set it aside and resume it later.';
+      li.textContent = 'Nothing stashed. Stash an agent session from its ⋯ menu to set it aside and resume it later.';
       $list.append(li);
       return;
     }
@@ -781,7 +782,7 @@
       gauge.append(ring, text);
       gauge.hidden = true;
       $usagePill.append(gauge);
-      return { window, gauge, fill, num };
+      return { window, gauge, fill, num, label };
     });
     parts.pillSpend = el('span', 'pill-spend');
     parts.pillSpendNum = el('b', null, '$0');
@@ -860,17 +861,17 @@
   }
   function labelUsage() {
     const said = LIMITS.filter((lim) => !parts[lim.key].gauge.hidden).map((lim) => `${lim.name}: ${parts[lim.key].num.dataset.value}% left`);
-    for (const g of parts.gGauges) if (!g.gauge.hidden) said.push(`Gemini ${g.window === '5h' ? '5-hour' : 'weekly'} limit: ${g.num.dataset.value}% left`);
+    for (const g of parts.gGauges) if (!g.gauge.hidden) said.push(`${AGENTS[$usagePill.dataset.lead].label} ${g.window === '5h' ? '5-hour' : 'weekly'} limit: ${g.num.dataset.value}% left`);
     if (!parts.pillSpend.hidden) said.push(`last 2 hours: ${money(usage.spend.recent)} at API prices`);
     const gemini = !parts.pillGemini.hidden ? ` Gemini: ${money(usage.gemini.recent)} in the last 2 hours at Google’s API prices.` : '';
-    $usagePill.title = `Claude usage. ${said.join(', ')}.${gemini}`;
+    $usagePill.title = `Usage. ${said.join(', ')}.${gemini}`;
     $usagePill.setAttribute('aria-label', `${$usagePill.title}. ${usageOpen ? 'Hide' : 'Show'} the trend`);
   }
   $usagePill.addEventListener('click', () => setUsageOpen(!usageOpen, true));
 
   function renderUsage() {
     const limits = usage?.at != null && LIMITS.some((lim) => usage[lim.key]);
-    const shown = limits || !!usage?.spend?.ready || !!usage?.gemini?.ready;
+    const shown = !!usage?.codex || limits || !!usage?.spend?.ready || !!usage?.gemini?.ready;
     $usagePill.hidden = $usagePanel.hidden = !shown;
     if (!shown) return;
     const fresh = !$usagePill.childElementCount;
@@ -890,7 +891,7 @@
       drawLimit(lim, p, cur, now);
     }
     const age = usage.at != null ? now - usage.at : 0;
-    $usagePill.classList.toggle('stale', age > 15 * 60);
+    $usagePill.classList.toggle('stale', (defaultTab === 'codex' && usage.codex ? now - usage.codex.at : age) > 15 * 60);
     const problem = usage.error && USAGE_ERRORS[usage.error];
     $usageNote.textContent = usage.at == null ? problem || '' : problem || age > 15 * 60 ? `Updated ${ago(age).toLowerCase()}${problem ? ` · ${problem}` : ''}` : '';
     parts.pillSpend.hidden = !usage.spend?.ready;
@@ -907,13 +908,17 @@
       parts.pillGemini.dataset.sev = severity(minLeft(usage.gemini.quota)); // a Gemini limit running low colors its number
     }
     // the default tab's limits in the pill: Gemini's (from agy's /usage) instead of Claude's when Gemini is the default
-    const gGroup = defaultTab === 'gemini' ? geminiGroup(usage.gemini?.quota) : null;
-    $usagePill.dataset.lead = gGroup ? 'gemini' : 'claude';
+    const showCodex = usage.codex && (defaultTab === 'codex' || (!limits && defaultTab !== 'gemini'));
+    const gGroup = showCodex ? usage.codex.groups[0] : defaultTab === 'gemini' ? geminiGroup(usage.gemini?.quota) : null;
+    $usagePill.dataset.lead = showCodex ? 'codex' : gGroup ? 'gemini' : 'claude';
     for (const lim of LIMITS) if (gGroup) parts[lim.key].gauge.hidden = true;
-    for (const g of parts.gGauges) {
-      const b = gGroup?.buckets.find((x) => x.window === g.window);
-      g.gauge.hidden = !b;
-      if (!b) continue;
+    for (const [index, g] of parts.gGauges.entries()) {
+      const b = showCodex ? gGroup.buckets[index] : gGroup?.buckets.find((x) => x.window === ['5h', 'weekly'][index]);
+      g.window = showCodex ? b?.window : ['5h', 'weekly'][index];
+      g.label.firstChild.textContent = showCodex ? '⬡' : '✦';
+      g.label.lastChild.textContent = g.window === 'weekly' ? '7d' : g.window || '';
+      g.gauge.hidden = !b || !!(showCodex && b.resetsAt && b.resetsAt <= now);
+      if (g.gauge.hidden) continue;
       const left = Math.round(b.resetsAt != null && b.resetsAt <= now ? 100 : b.left);
       g.gauge.dataset.sev = severity(left);
       g.fill.style.strokeDasharray = `${left} 100`;
@@ -936,9 +941,9 @@
   // pill shows, for whoever uses only one of the two for a while. Kept on the server (prefs `usage.default`, every device) and in
   // this browser until the server answers.
   let defaultTab = null;
-  try { const d = localStorage.getItem('tmuxweb.usageDefault'); if (d === 'claude' || d === 'gemini') defaultTab = d; } catch { /* private mode */ }
+  try { const d = localStorage.getItem('tmuxweb.usageDefault'); if (Object.hasOwn(AGENTS, d)) defaultTab = d; } catch { /* private mode */ }
   let provider = defaultTab || 'claude';
-  try { if (!defaultTab && localStorage.getItem('tmuxweb.usageTab') === 'gemini') provider = 'gemini'; } catch { /* private mode */ }
+  try { const last = localStorage.getItem('tmuxweb.usageTab'); if (!defaultTab && Object.hasOwn(AGENTS, last)) provider = last; } catch { /* private mode */ }
   const tabParts = {};
   function setDefaultTab(key) {
     defaultTab = key;
@@ -948,7 +953,7 @@
   }
   fetch('api/prefs', { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((body) => {
     const d = body?.prefs?.['usage.default'];
-    const next = d === 'claude' || d === 'gemini' ? d : null;
+    const next = Object.hasOwn(AGENTS, d) ? d : null;
     if (next === defaultTab) return;
     defaultTab = next;
     try { if (next) localStorage.setItem('tmuxweb.usageDefault', next); else localStorage.removeItem('tmuxweb.usageDefault'); } catch { /* private mode */ }
@@ -957,10 +962,12 @@
   }).catch(() => {});
   function renderTabs() {
     const gemini = usage?.gemini;
-    $usageTabs.hidden = !gemini;
+    $usageTabs.hidden = !gemini && !usage.codex;
+    if (!usage.codex && provider === 'codex') provider = 'claude';
+    if (usage.codex && !usage.at && !usage.spend && !gemini) provider = 'codex';
     if (!gemini && provider === 'gemini') provider = 'claude';
     if (!tabParts.claude) {
-      for (const key of ['claude', 'gemini']) {
+      for (const key of ['claude', 'gemini', 'codex']) {
         const wrap = el('div', `usage-tab-wrap ${key}`);
         const b = el('button', `usage-tab ${key}`);
         b.type = 'button';
@@ -992,9 +999,14 @@
     }
     const claudeLeft = LIMITS.filter((lim) => usage?.[lim.key]).map((lim) => `${parts[lim.key]?.num.dataset.value ?? '–'}% ${lim.short}`).join(' · ');
     tabParts.claude.sub.textContent = [claudeLeft && `${claudeLeft} left`, usage?.spend?.ready ? `${moneyShort(usage.spend.week)} wk` : ''].filter(Boolean).join(' · ') || 'limits and spend';
+    tabParts.codex.wrap.hidden = !usage.codex;
+    tabParts.gemini.wrap.hidden = !gemini;
+    tabParts.codex.sub.textContent = usage.codex?.groups[0].buckets.map(b =>
+      b.resetsAt && b.resetsAt <= Date.now() / 1000 ? 'reset' : `${Math.round(b.left)}% ${b.window === 'weekly' ? '7d' : b.window} left`).join(' · ') || '';
+    $usageNote.hidden = provider !== 'claude';
     const gLeft = minLeft(gemini?.quota);
     tabParts.gemini.sub.textContent = [gemini?.ready ? `${moneyShort(gemini.week)} · 7 d` : gemini ? 'reading…' : '', geminiGroup(gemini?.quota) ? `${Math.round(gLeft)}% left` : ''].filter(Boolean).join(' · ');
-    for (const key of ['claude', 'gemini']) {
+    for (const key of ['claude', 'gemini', 'codex']) {
       const t = tabParts[key];
       t.b.setAttribute('aria-selected', String(provider === key));
       t.b.tabIndex = provider === key ? 0 : -1;
@@ -1007,7 +1019,7 @@
     }
     $usagePanel.dataset.provider = provider;
     $usageGrid.hidden = provider !== 'claude';
-    renderGeminiLimits();
+    renderAgentLimits();
   }
 
   // ---- Gemini's limits as agy's /usage shows them (api/usage gemini.quota): groups of models sharing a 5-hour and a weekly
@@ -1029,9 +1041,10 @@
     svg.append(svgEl('path', { class: 'ring-track', d: RING, pathLength: 100 }), fill);
     return svg;
   }
-  function renderGeminiLimits() {
-    const q = usage?.gemini?.quota;
-    $geminiLimits.hidden = provider !== 'gemini' || !q;
+  function renderAgentLimits() {
+    const codex = provider === 'codex';
+    const q = codex ? usage.codex : usage?.gemini?.quota;
+    $geminiLimits.hidden = (!codex && provider !== 'gemini') || !q;
     if ($geminiLimits.hidden) return;
     const now = Date.now() / 1000;
     const head = el('div', 'sp-head');
@@ -1040,13 +1053,17 @@
     head.append(title);
     const body = [head];
     // the other groups (Claude and GPT models through agy) only once they have been used: on their own they are noise here
-    for (const g of [...q.groups].filter((x) => /gemini/i.test(x.name) || x.buckets.some((b) => b.left < 100)).sort((a, b) => /gemini/i.test(b.name) - /gemini/i.test(a.name))) {
+    for (const g of [...q.groups].filter((x) => codex || /gemini/i.test(x.name) || x.buckets.some((b) => b.left < 100)).sort((a, b) => /gemini/i.test(b.name) - /gemini/i.test(a.name))) {
       const row = el('div', 'gq-group');
       const name = el('div', 'gq-name');
       name.append(el('b', null, g.name || 'Models'), el('span', null, g.about));
       const gauges = el('div', 'gq-gauges');
       for (const b of g.buckets) {
         const open = b.resetsAt == null || b.resetsAt > now;
+        if (codex && !open) {
+          gauges.append(el('span', 'gq-reset', 'Window reset. Waiting for a new report.'));
+          continue;
+        }
         const left = Math.round(open ? b.left : 100);
         const gauge = el('div', 'gq-gauge');
         gauge.dataset.sev = severity(left);
@@ -1062,7 +1079,8 @@
       body.push(row);
     }
     const notes = [];
-    if (q.at == null) notes.push(q.reading || !q.error ? 'Reading agy’s /usage…' : GQ_ERRORS[q.error] || 'Could not read agy’s /usage.');
+    if (codex) notes.push(`${q.live ? "Codex account" : "Saved Codex usage report"} · updated ${ago(now - q.at).toLowerCase()}.`);
+    else if (q.at == null) notes.push(q.reading || !q.error ? 'Reading agy’s /usage…' : GQ_ERRORS[q.error] || 'Could not read agy’s /usage.');
     else {
       notes.push(`As agy’s /usage shows it, read every 10 minutes while this page is open · updated ${ago(now - q.at).toLowerCase()}.`);
       if (q.error && GQ_ERRORS[q.error]) notes.push(`${GQ_ERRORS[q.error]}.`);
@@ -1073,10 +1091,11 @@
   $usageTabs?.addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || $usageTabs.hidden) return;
     e.preventDefault();
-    tabParts[provider === 'claude' ? 'gemini' : 'claude'].b.click();
+    const keys = Object.keys(tabParts).filter(k => !tabParts[k].wrap.hidden);
+    tabParts[keys[(keys.indexOf(provider) + (e.key === 'ArrowRight' ? 1 : -1) + keys.length) % keys.length]].b.click();
     tabParts[provider].b.focus();
   });
-  const spendData = () => (provider === 'gemini' ? usage?.gemini : usage?.spend);
+  const spendData = () => (provider === 'codex' ? null : provider === 'gemini' ? usage?.gemini : usage?.spend);
 
   let spendRetry = null;
   async function loadUsage() {

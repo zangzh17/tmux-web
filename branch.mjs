@@ -390,7 +390,7 @@ export function createBranches(opts) {
 
       const m = await main(id, instance);
       if (m.status) return m;
-      const agent = input.agent === 'claude' || input.agent === 'gemini' ? input.agent : m.agent;
+      const agent = input.agent === 'claude' || input.agent === 'gemini' ? input.agent : m.agent === 'codex' ? 'claude' : m.agent;
       let b = branches.get(key);
       if (!b) { b = fresh(id, instance); branches.set(key, b); }
       if (b.running) return { status: 409, body: { error: 'the branch is still answering: wait, or Stop it' } };

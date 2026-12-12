@@ -3,6 +3,7 @@
 // Listens on a Unix socket only (dir is 0700). Caddy calls /verify via
 // forward_auth for every request and proxies /api/* here; /api/* re-checks the
 // JWT itself so the socket is safe even if the proxy config is wrong.
+import { codexRecord, addCodex, codexQuota } from './codex.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -269,6 +270,10 @@ async function peek(paneId, agent = null) {
     const lines = (await tmux(['capture-pane', '-p', '-S', '-100', '-t', paneId])).split('\n')
       .map((l) => l.replace(/[\u0000-\u001f\u007f]/g, '').trimEnd())
       .filter((l) => l.trim());
+    if (agent === 'codex') {
+      const i = lines.findLastIndex(l => /^›( |$)/.test(l));
+      if (i >= 0 && lines.length - i <= 5) lines.splice(i);
+    }
     return (agent ? agentScreen(lines) : lines).slice(-50).map((l) => l.slice(0, 160));
   } catch { return []; }
 }
@@ -342,7 +347,9 @@ async function listSessions(user, specs, light) {
       claude: CLAUDE_COMMAND.test(row.command), // what counts as Claude (TMUX_WEB_CLAUDE_COMMAND), so pages need not guess
       agent: agentOf(row.command), // 'claude', 'gemini' (TMUX_WEB_GEMINI_COMMAND) or null: the list's filter and the cards' colors
       ...(light || !agentOf(row.command) ? { context: null, spend: null }
-        : agentOf(row.command) === 'claude' ? await claudeFacts(paneId, panePid, cwd, maySeeUsage(user)) : await geminiFacts(panePid, cwd, maySeeUsage(user))),
+        : agentOf(row.command) === 'claude' ? await claudeFacts(paneId, panePid, cwd, maySeeUsage(user))
+        : agentOf(row.command) === 'codex' ? { context: (await codexPane(paneId, panePid, cwd))?.entry.context ?? null, spend: null }
+        : await geminiFacts(panePid, cwd, maySeeUsage(user))),
     };
   }));
   return sessions.sort((a, b) => b.activity - a.activity);
@@ -417,7 +424,7 @@ async function switchAccount(req, user, name) {
 // same kind: keys are "<phone|tablet|desktop>.<name>", so an iPhone and an iPad keep their own sizes. One small JSON file,
 // { "<email>": { "<key>": "<value>" } }, written atomically (TMUX_WEB_PREFS, default ~/.local/state/tmux-web/prefs.json).
 const PREFS_FILE = process.env.TMUX_WEB_PREFS || path.join(os.homedir(), '.local', 'state', 'tmux-web', 'prefs.json');
-// usage.default: the usage panel's default tab (claude | gemini), the same on every device
+// usage.default: the usage panel's default tab (claude | gemini | codex), the same on every device
 const PREF_KEY = /^(?:(?:phone|tablet|desktop)\.(?:fs|readScale|readWidth|view|sideWidth)|usage\.default|branch\.(?:agent|claudeModel|geminiModel|effort|style))$(?![\s\S])/;
 const PREF_VALUE = /^[A-Za-z0-9.-]{1,16}$(?![\s\S])/;
 const BRANCH_PREF_VALUE = /^[A-Za-z0-9._-]{1,48}$(?![\s\S])/; // model ids are longer
@@ -466,7 +473,7 @@ async function saveSent(req, user) {
   if (typeof text !== 'string' || !text.trim() || text.length > INPUT_MAX) return { status: 400, body: { error: 'invalid text' } };
   const entry = { text: text.replace(/\r\n?/g, '\n').trim(), at: Math.floor(Date.now() / 1000) };
   if (typeof session === 'string' && session.length <= 64) entry.session = session;
-  if (agent === 'claude' || agent === 'gemini' || agent === 'shell') entry.agent = agent;
+  if (agent === 'claude' || agent === 'gemini' || agent === 'codex' || agent === 'shell') entry.agent = agent;
   const run = sentWrite.then(() => {
     const all = readSent();
     all[user.email] = [entry, ...sentOf(all, user.email).filter((e) => e.text !== entry.text)].slice(0, SENT_MAX);
@@ -849,7 +856,7 @@ async function shareSession(req, id, owner) {
 const CLAUDE_COMMAND = new RegExp(process.env.TMUX_WEB_CLAUDE_COMMAND || 'claude', 'i');
 const CLAUDE_PROJECTS = process.env.TMUX_WEB_CLAUDE_PROJECTS || path.join(os.homedir(), '.claude', 'projects');
 // Which coding agent a pane runs, by its foreground command: Claude Code, or Gemini through the Antigravity CLI (gemini.mjs)
-const agentOf = (command) => (CLAUDE_COMMAND.test(command || '') ? 'claude' : GEMINI_COMMAND.test(command || '') ? 'gemini' : null);
+const agentOf = (command) => (/^codex(?:-linux.*)?$/i.test(command) ? 'codex' : CLAUDE_COMMAND.test(command || '') ? 'claude' : GEMINI_COMMAND.test(command || '') ? 'gemini' : null);
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const gone = { status: 404, body: { error: 'session not found' } };
 // What this person may do with session `id`: { access, owner }, or a 404 (a session they may not see does not exist for them).
@@ -997,16 +1004,16 @@ function classify(rec) {
 // Per-file cache { ino, offset, tail, items, chain }: only bytes past `offset` are read, and only up to the last '\n'
 // (Claude may be mid-write), so a half-written final line is picked up by a later request. `tail` is the 64 bytes
 // before `offset`; if they changed (or the file shrank/was replaced) the file was rewritten and parsing starts over. LRU of 16 files.
-const claudeFiles = new Map();
-function claudeEntry(file) {
-  let entry = claudeFiles.get(file);
-  if (entry) claudeFiles.delete(file); else entry = { ino: 0, offset: 0, tail: Buffer.alloc(0), items: [], chain: Promise.resolve() };
-  claudeFiles.set(file, entry);
-  while (claudeFiles.size > 16) claudeFiles.delete(claudeFiles.keys().next().value);
+const transcriptFiles = new Map();
+function transcriptEntry(file) {
+  let entry = transcriptFiles.get(file);
+  if (entry) transcriptFiles.delete(file); else entry = { ino: 0, offset: 0, tail: Buffer.alloc(0), items: [], chain: Promise.resolve() };
+  transcriptFiles.set(file, entry);
+  while (transcriptFiles.size > 16) transcriptFiles.delete(transcriptFiles.keys().next().value);
   return entry;
 }
 
-async function advance(entry, file) {
+async function advance(entry, file, codex = false) {
   const fh = await fs.promises.open(file, 'r');
   try {
     const st = await fh.stat();
@@ -1016,7 +1023,7 @@ async function advance(entry, file) {
       const { bytesRead } = await fh.read(probe, 0, probe.length, entry.offset - probe.length);
       intact = bytesRead === probe.length && probe.equals(entry.tail);
     }
-    if (!intact) Object.assign(entry, { ino: st.ino, offset: 0, tail: Buffer.alloc(0), items: [] });
+    if (!intact) Object.assign(entry, { context: null, model: null, legacy: false, ino: st.ino, offset: 0, tail: Buffer.alloc(0), items: [] });
     if (st.size === entry.offset) return;
     const buf = Buffer.allocUnsafe(Math.min(4 << 20, st.size - entry.offset));
     let pos = entry.offset;
@@ -1032,7 +1039,7 @@ async function advance(entry, file) {
           if (!line) continue;
           let rec;
           try { rec = JSON.parse(line); } catch { continue; }
-          entry.items.push(...classify(rec));
+          if (codex) addCodex(entry, rec); else entry.items.push(...classify(rec));
         }
       }
       carry = Buffer.from(nl >= 0 ? data.subarray(nl + 1) : data);
@@ -1186,6 +1193,21 @@ async function claudeFacts(paneId, panePid, cwd, withSpend) {
 // proceed?" followed by "❯ 1. Yes".
 const SCREEN_BUSY = /esc to interrupt|^\s*[·*✢✳✶✻✽]\s+\p{Lu}\p{L}*…|…\s*\(\d+\s*[smh]\b/imu;
 const SCREEN_ASKING = /Do you want to[\s\S]*\b1\.\s+Yes\b/;
+async function readCodex(file) {
+  const entry = transcriptEntry(file);
+  const run = entry.chain.then(() => advance(entry, file, true));
+  entry.chain = run.catch(() => {});
+  await run;
+  return entry;
+}
+async function codexPane(pane, panePid, cwd) {
+  try {
+    const pid = await agentProcess(panePid, 'codex');
+    const title = await tmux(['display-message', '-p', '-t', pane, '#{pane_title}']);
+    const rec = await codexRecord(pid, cwd, title);
+    return rec && { ...rec, entry: await readCodex(rec.file) };
+  } catch { return null; }
+}
 async function sessionTranscript(id, query) {
   const before = num(query, 'before');
   const after = num(query, 'after');
@@ -1197,6 +1219,15 @@ async function sessionTranscript(id, query) {
   } catch (e) {
     if (missingTarget(e)) return gone;
     throw e;
+  }
+  if (agentOf(command) === 'codex') {
+    const rec = await codexPane(pane, +panePid, cwd);
+    const screen = await tmux(['capture-pane', '-p', '-t', pane]).catch(() => '');
+    const items = rec?.entry.items ?? [{ kind: 'notice', text: screen.trim(), ts: null }];
+    const total = items.length;
+    const [start, end] = rangeOf(total, { before, after, asked });
+    return { status: 200, body: { id, session, agent: 'codex', file: rec?.id || 'codex-screen', total, start,
+      items: items.slice(start, end), busy: SCREEN_BUSY.test(screen), asking: SCREEN_ASKING.test(screen) } };
   }
   if (agentOf(command) === 'gemini') return geminiSessionTranscript(id, session, cwd, pane, +panePid, { before, after, asked });
   if (!CLAUDE_COMMAND.test(command || '')) return { status: 404, body: { error: 'no Claude conversation in this session' } };
@@ -1217,7 +1248,7 @@ async function sessionTranscript(id, query) {
     if (!mine) return { status: 404, body: { error: 'no Claude transcript found' } };
     return { status: 200, body: { id, session, file: mine.sessionId, total: 0, start: 0, items: [], ...(await screenState(pane)) } };
   }
-  const entry = claudeEntry(file);
+  const entry = transcriptEntry(file);
   const run = entry.chain.then(() => advance(entry, file));
   entry.chain = run.catch(() => {});
   try { await run; } catch (e) {
@@ -1302,6 +1333,14 @@ async function clearPrompt(pane) {
     await new Promise((resolve) => setTimeout(resolve, 120));
   }
 }
+// Codex has no rules around its prompt. A visible cursor just after ›
+// distinguishes an empty box from earlier user messages and open menus.
+async function codexBox(pane) {
+  const cursor = await tmux(['display-message', '-p', '-t', pane, '#{cursor_flag}:#{cursor_x}:#{cursor_y}']);
+  const lines = (await tmux(['capture-pane', '-p', '-t', pane])).split('\n');
+  const [visible, x, y] = cursor.trim().split(':').map(Number);
+  return visible && x === 2 && y >= lines.length - 8 && /^›( |$)/.test(lines[y] || '');
+}
 const inputLocks = new Map();
 let inputSeq = 0;
 // Deliveries to one pane run one at a time, so two quick sends cannot interleave a paste with the other's Enter.
@@ -1336,18 +1375,20 @@ async function sessionInput(req, id) {
     throw e;
   }
   if (live !== instance) return gone; // a reused ID must never receive input meant for an old tab
-  if (!agentOf(command) || !/^%\d+$/.test(pane || '')) return { status: 409, body: { error: 'no Claude or Gemini in this pane' } };
+  if (!agentOf(command) || !/^%\d+$/.test(pane || '')) return { status: 409, body: { error: 'no coding agent in this pane' } };
   if (key === 'SendNow' && agentOf(command) !== 'claude') return { status: 400, body: { error: 'key not allowed' } };
   const refused = await serialized(pane, async () => {
     if (message === undefined) { await tmux(['send-keys', '-t', pane, ...(key === 'SendNow' ? ['C-x', 'C-s'] : [key])]); return null; }
     // Only into the agent's input box. Without one on screen (a menu or picker, a dialog, the agent on its way out) the text would
     // land in whatever is open, and the Enter after it would choose something there; nothing is typed then, and the page keeps the
     // message and says why (force: the person looked and sends it anyway). A permission prompt is let through as before.
-    if (force !== true) {
+    const codex = agentOf(command) === 'codex';
+    if (codex && force !== true && !(await codexBox(pane))) return { status: 409, body: { error: 'no empty Codex input box', reason: 'no-box' } };
+    if (!codex && force !== true) {
       const screen = await tmux(['capture-pane', '-p', '-t', pane]).catch(() => '');
       if (!promptRows(screen) && !SCREEN_ASKING.test(screen) && !GEMINI_ASKING.test(screen)) return { status: 409, body: { error: 'no input box on the screen', reason: 'no-box' } };
     }
-    await clearPrompt(pane);
+    if (!codex) await clearPrompt(pane);
     const name = `tmux-web-${process.pid}-${++inputSeq}`;
     try {
       await tmux(['set-buffer', '-b', name, '--', message]);
@@ -1360,6 +1401,7 @@ async function sessionInput(req, id) {
     await tmux(['send-keys', '-t', pane, 'Enter']);
     // Still in the box? (an Enter the TUI took while it was busy redrawing, seen with agy now and then.) Enter again, at most
     // twice: on an empty box Enter does nothing, so a box that was merely slow to redraw costs nothing.
+    if (codex) return null;
     const head = normBox(message.split('\n')[0]).slice(0, 24);
     for (let i = 0; i < 2 && head; i++) {
       await new Promise((resolve) => setTimeout(resolve, 700));
@@ -1401,6 +1443,7 @@ function writeStash(list) {
 let stashChain = Promise.resolve();
 const stashLocked = (task) => { const r = stashChain.then(task); stashChain = r.catch(() => {}); return r; };
 const KEEP_FLAGS = {
+  codex: { bare: ['--no-alt-screen'], value: ['--model', '-m', '--profile', '-p', '--sandbox', '-s', '--ask-for-approval', '-a'] },
   claude: { bare: ['--dangerously-skip-permissions', '--verbose', '--ide', '--chrome'], value: ['--model', '--effort', '--permission-mode', '--add-dir', '--agent', '--fallback-model'] },
   gemini: { bare: ['--dangerously-skip-permissions', '--sandbox'], value: ['--model', '--effort', '--mode', '--add-dir', '--agent', '--project'] },
 };
@@ -1451,7 +1494,7 @@ async function agentFacts(id, instance) {
   const [found, live, name, command, pane, panePid, cwd, windows, panes, owner = ''] = f;
   if (found !== id || live !== instance) return gone;
   const agent = agentOf(command);
-  if (!agent || !/^%\d+$/.test(pane || '')) return { status: 409, body: { error: 'neither Claude nor Gemini runs in this session' } };
+  if (!agent || !/^%\d+$/.test(pane || '')) return { status: 409, body: { error: 'no coding agent runs in this session' } };
   let conversation = null;
   let title = '';
   let record = ''; // where the agent keeps the conversation
@@ -1461,6 +1504,11 @@ async function agentFacts(id, instance) {
     const file = conversation ? await transcriptOf(conversation, cwd).catch(() => null) : null;
     if (!file) conversation = null; // nothing said yet: there is nothing to resume or branch
     else { title = spend.files.get(file)?.title || ''; record = file; }
+  } else if (agent === 'codex') {
+    const rec = await codexPane(pane, +panePid, cwd);
+    if (!rec?.entry.items.length) return { status: 409, body: { error: 'Cannot identify a unique Codex conversation yet' } };
+    conversation = rec.id;
+    record = rec.file;
   } else {
     const c = await geminiPaneConversation(+panePid, cwd);
     conversation = c && !c.guessed ? c.id : null; // only the one agy holds open: a guess (the folder's last one) could be another
@@ -1469,14 +1517,16 @@ async function agentFacts(id, instance) {
   }
   if (!conversation) return { status: 409, body: { error: `this ${agent === 'claude' ? 'Claude' : 'Gemini'} session has no conversation yet (nothing has been sent)` } };
   const pid = await agentProcess(+panePid, agent);
-  const flags = pid ? keptFlags(await argvOf(pid), agent) : ['--dangerously-skip-permissions'];
+  const flags = pid ? keptFlags(await argvOf(pid), agent) : agent === 'codex' ? [] : ['--dangerously-skip-permissions'];
   return { id, instance, name, agent, pane, panePid: +panePid, cwd, single: +windows === 1 && +panes === 1, owner: owner.trim().toLowerCase(), conversation, title, flags, record };
 }
 // what is typed to start them (TMUX_WEB_CLAUDE_BIN, TMUX_WEB_AGY_BIN: tests point these at stand-ins)
 const CLAUDE_BIN = process.env.TMUX_WEB_CLAUDE_BIN || 'claude';
 const AGY_BIN = process.env.TMUX_WEB_AGY_BIN || 'agy';
+const CODEX_BIN = process.env.TMUX_WEB_CODEX_BIN || 'codex';
 const launchLine = (agent, conversation, flags, fork = false) => (agent === 'claude'
   ? [CLAUDE_BIN, '--resume', conversation, ...(fork ? ['--fork-session'] : []), ...flags]
+  : agent === 'codex' ? [CODEX_BIN, fork ? 'fork' : 'resume', conversation, ...flags]
   : [AGY_BIN, '--conversation', conversation, ...flags]).map(shq).join(' ');
 async function freeName(base) {
   let names = [];
@@ -1511,7 +1561,9 @@ async function quitAgent(f) {
   await serialized(f.pane, async () => {
     const screen = await tmux(['capture-pane', '-p', '-t', f.pane]).catch(() => '');
     if (SCREEN_BUSY.test(screen) || SCREEN_ASKING.test(screen) || GEMINI_ASKING.test(screen)) { await tmux(['send-keys', '-t', f.pane, 'Escape']); await pause(900); }
-    await clearPrompt(f.pane);
+    if (f.agent === 'codex') {
+      if (!(await codexBox(f.pane))) return;
+    } else await clearPrompt(f.pane);
     await tmux(['send-keys', '-t', f.pane, '-l', '/exit']);
     await pause(400);
     await tmux(['send-keys', '-t', f.pane, 'Enter']);
@@ -1530,7 +1582,7 @@ async function stashSession(req, user, id) {
   if (typeof instance !== 'string' || !SESSION_INSTANCE.test(instance)) return { status: 400, body: { error: 'invalid session identity' } };
   const f = await agentFacts(id, instance);
   if (f.status) return f;
-  if (!(await quitAgent(f))) return { status: 409, body: { error: `${f.agent === 'claude' ? 'Claude' : 'agy'} did not quit; nothing was stashed. Look at the session and try again.` } };
+  if (!(await quitAgent(f))) return { status: 409, body: { error: `${AGENT_NAME[f.agent]} did not quit; nothing was stashed. Look at the session and try again.` } };
   const entry = {
     id: crypto.randomBytes(6).toString('hex'), name: f.name, cwd: f.cwd, agent: f.agent, conversation: f.conversation, flags: f.flags,
     title: f.title, owner: multiUser() ? (f.owner || user.email) : '', at: Math.floor(Date.now() / 1000),
@@ -1552,10 +1604,11 @@ async function stashSession(req, user, id) {
 // `agy [--dangerously-skip-permissions] -i '<message>'` (skipping permissions only if the old one did). The session stays.
 const HANDOFF_DIR = process.env.TMUX_WEB_HANDOFF || path.join(os.homedir(), '.local', 'state', 'tmux-web', 'handoff');
 const HANDOFF_MAX = 600 << 10;
-const AGENT_NAME = { claude: 'Claude', gemini: 'Gemini (agy)' };
+const AGENT_NAME = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini (agy)' };
 async function conversationItems(f) {
+  if (f.agent === 'codex') return (await readCodex(f.record)).items;
   if (f.agent === 'gemini') return (await geminiTranscript(f.conversation)).items;
-  const entry = claudeEntry(f.record);
+  const entry = transcriptEntry(f.record);
   const run = entry.chain.then(() => advance(entry, f.record));
   entry.chain = run.catch(() => {});
   await run;
@@ -1583,7 +1636,7 @@ function handoffMarkdown(f, items) {
     dropped = `\n_The first ${parts.length - keep.length} of ${parts.length} entries are left out (this file keeps the newest ~${HANDOFF_MAX >> 10} KB); the whole conversation is in the record above._\n`;
     body = keep.join('\n');
   }
-  const resume = f.agent === 'claude' ? `claude --resume ${f.conversation}` : `agy --conversation ${f.conversation}`;
+  const resume = f.agent === 'codex' ? `codex resume ${f.conversation}` : f.agent === 'claude' ? `claude --resume ${f.conversation}` : `agy --conversation ${f.conversation}`;
   return `# Hand-off: ${f.name}${f.title ? ` — ${f.title}` : ''}\n\n`
     + `The conversation so far with ${who} in \`${f.cwd}\`, written out when this session switched agents.\n\n`
     + `- Original record: \`${f.record}\`${f.agent === 'gemini' ? ' (SQLite + protobuf, agy\'s own format)' : ' (JSON lines)'}\n`
@@ -1596,19 +1649,20 @@ async function switchSession(req, user, id) {
   if (typeof instance !== 'string' || !SESSION_INSTANCE.test(instance)) return { status: 400, body: { error: 'invalid session identity' } };
   const f = await agentFacts(id, instance);
   if (f.status) return f;
-  const to = f.agent === 'claude' ? 'gemini' : 'claude';
+  const to = input.data.to ?? (f.agent === 'claude' ? 'gemini' : 'claude');
+  if (typeof to !== 'string' || !Object.hasOwn(AGENT_NAME, to) || to === f.agent) return { status: 400, body: { error: 'invalid agent' } };
   if ((await agentProcess(f.panePid, f.agent)) === f.panePid) return { status: 409, body: { error: 'the agent is this pane\'s own program (not started from a shell): quitting it would end the session' } };
   // written before anything is quit: if this fails, nothing has changed
   fs.mkdirSync(HANDOFF_DIR, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
   const handoff = path.join(HANDOFF_DIR, `${stamp}-${f.name.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40)}-${f.agent}.md`);
   fs.writeFileSync(handoff, handoffMarkdown(f, await conversationItems(f)), { mode: 0o600 });
-  if (!(await quitAgent(f))) return { status: 409, body: { error: `${f.agent === 'claude' ? 'Claude' : 'agy'} did not quit, so nothing was switched. Look at the session and try again.` } };
+  if (!(await quitAgent(f))) return { status: 409, body: { error: `${AGENT_NAME[f.agent]} did not quit, so nothing was switched. Look at the session and try again.` } };
   const message = `This session was just switched to you from ${AGENT_NAME[f.agent]}. Read the hand-off file ${handoff} `
     + `(the conversation so far, newest at the end; the original record is ${f.record}). `
     + 'Then say in a few lines where the work stands and what was about to happen next, and wait for my instruction.';
   const skip = f.flags.includes('--dangerously-skip-permissions') ? ['--dangerously-skip-permissions'] : [];
-  const line = (to === 'claude' ? [CLAUDE_BIN, ...skip, message] : [AGY_BIN, ...skip, '-i', message]).map(shq).join(' ');
+  const line = (to === 'codex' ? [CODEX_BIN, message] : to === 'claude' ? [CLAUDE_BIN, ...skip, message] : [AGY_BIN, ...skip, '-i', message]).map(shq).join(' ');
   await pause(300);
   await tmux(['send-keys', '-t', f.pane, '-l', line]);
   await tmux(['send-keys', '-t', f.pane, 'Enter']);
@@ -1671,7 +1725,7 @@ async function forkSession(req, user, id) {
 // f: { name, cwd, agent, conversation, flags }, from a live session (agentFacts) or a stash entry (left as it is)
 async function launchFork(f, user) {
   const s = await launchIn(await freeName(`${f.name}-fork`), f.cwd, launchLine(f.agent, f.conversation, f.flags, true), multiUser() ? user.email : '');
-  let forked = f.agent === 'claude';
+  let forked = f.agent !== 'gemini';
   if (f.agent === 'gemini') {
     // agy is ready when its footer shows; then /fork moves this copy onto a branch of its own
     if (await waitScreen(s.id, (t) => /\? for shortcuts|Gemini \d|esc to dismiss/.test(t) && /^\s*>\s*$/m.test(t), 30_000)) {
@@ -1900,7 +1954,7 @@ async function usageReport(user) {
   return { status: 200, body: { now, at: last?.[0] ?? null, error: usage.error,
     fiveHour: last?.[1] != null ? { used: last[1], resetsAt: last[3] } : null,
     sevenDay: last?.[2] != null ? { used: last[2], resetsAt: last[4] } : null, history, spend: await spendReport(user, last?.[4] ?? null),
-    gemini: await geminiSpendReport(user) } };
+    codex: await codexQuota().catch(() => null), gemini: await geminiSpendReport(user) } };
 }
 
 // ---- Claude spend: what this account's Claude conversations cost at API list prices, read from their own transcripts
@@ -2403,7 +2457,8 @@ async function branchMain(id, instance) {
     const rec = await paneConversation(f.pane, f.panePid).catch(() => null);
     if (rec?.cwd && isDir(rec.cwd)) cwd = rec.cwd; // Claude finds a conversation by the folder it was started in
     model = (await claudeContext(f.record))?.model || '';
-  } else file = `${f.conversation}.${(await geminiTranscript(f.conversation)).gen}`;
+  } else if (f.agent === 'codex') file = f.conversation;
+  else file = `${f.conversation}.${(await geminiTranscript(f.conversation)).gen}`;
   return { ...f, cwd, model, total: items.length, stamp: `${file}:${items.length}` };
 }
 async function branchHandoff(f) {

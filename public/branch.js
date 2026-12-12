@@ -76,7 +76,7 @@ window.tmuxBranch = (deps) => {
     showSettings();
   }
   const mainAgent = () => main()?.agent || 'claude';
-  const sideAgent = () => (settings.agent === 'claude' || settings.agent === 'gemini' ? settings.agent : mainAgent());
+  const sideAgent = () => (settings.agent === 'claude' || settings.agent === 'gemini' ? settings.agent : mainAgent() === 'codex' ? 'claude' : mainAgent());
   const agentLabel = (a) => (a === 'gemini' ? 'agy' : 'Claude');
   const STYLE_LABELS = { chat: '对话', concise: '简洁', detailed: '直观详细', teach: '教学级' };
   const ACTION_LABELS = { meaning: '什么意思？', why: '为什么？' };
@@ -97,7 +97,7 @@ window.tmuxBranch = (deps) => {
   function showSettings() {
     for (const b of $style.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.style === settings.style));
     const ma = mainAgent();
-    fillSelect($agent, [['main', `同主对话（${agentLabel(ma)}）`], ['claude', 'Claude'], ['gemini', 'agy (Gemini)']], settings.agent);
+    fillSelect($agent, [['main', ma === 'codex' ? 'Claude（读取 Codex 对话）' : `同主对话（${agentLabel(ma)}）`], ['claude', 'Claude'], ['gemini', 'agy (Gemini)']], settings.agent);
     const a = sideAgent();
     if (a === 'claude') {
       const list = st.options?.claude?.map((m) => [m.id, m.label]) || [['opus', 'Opus 5.5'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5'], ['claude-fable-5-2', 'Fable 5.2']];

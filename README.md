@@ -14,10 +14,22 @@ Export, Aa, Refresh, which scroll the same way, and **Done** (a word, so it is n
 away. It exists because the live terminal has no usable history for Claude Code (it runs on tmux's
 alternate screen, so `history_size` is 0, and it draws at the width it had when it printed).
 
-**Opening a session that runs Claude starts in this view**, with Render on: the page checks the foreground command (and, failing
+**Opening a session that runs Claude, Gemini or Codex starts in this view**, with Render on: the page checks the foreground command (and, failing
 that, whether the pane has a transcript) every time it is opened, and opens the conversation by itself. **Done** returns to the
 terminal and it stays there until the page is opened again; a plain shell opens in the terminal as before.
 
+* **Codex** starts from the terminal commands menu or by typing `codex`. Read renders user messages, Markdown replies,
+  code, links and folded tool calls. The card shows the last reported context size. A visible cursor at the empty
+  prompt is required for normal sends. Use Screen & keys for menus. The card menu supports Stash, Resume, Fork
+  and switching agents. The Ask side panel uses Claude by default or Gemini, with a copy of the conversation.
+  The API looks for an open rollout under `~/.codex/sessions`. When the CLI shares an app-server, it matches the pane
+  title and working directory to one unarchived thread in `state_5.sqlite`. Until it has a unique match, Read shows the
+  current screen and conversation operations are unavailable. Use `/rename` to disambiguate identical thread titles.
+  `TMUX_WEB_CODEX_HOME` overrides `CODEX_HOME`. `TMUX_WEB_CODEX_BIN` selects the CLI for quota, resume, fork and handoff.
+* The **Codex** usage tab shows the plan, remaining percentages and reset times. Star the tab to put its rings in
+  the header. While the panel is polled the API checks `account/rateLimits/read` through `codex app-server` at most
+  once every two minutes. If unavailable it labels the latest saved quota from recent rollouts with its timestamp.
+  The account may report only a weekly window. The same usage permissions apply to all three providers.
 * In a pane running Claude Code (`pane_current_command` matches `TMUX_WEB_CLAUDE_COMMAND`) it shows the **conversation**,
   rebuilt from **that pane's own** transcript file: Claude Code records every running instance in `~/.claude/sessions/<pid>.json`
   (its current `sessionId`, which follows `/clear` and `--resume`, and `tmux: "<session>:<window id>.<pane id>"`), and the pane's
@@ -194,7 +206,7 @@ browser ─► Cloudflare Access (login) ─► cloudflared tunnel ─► Caddy 
   support Unicode letters/numbers, spaces, `-`, and `_`, up to 48 characters. `DELETE /api/sessions/:id`
   requires explicit `confirmed: true` and ends only that session. Rename and close also require the
   `instance` identity returned by the session API. All mutations require a valid Access JWT,
-  JSON, and a matching Origin. No endpoint accepts arbitrary tmux commands; `input` only sends text or an allow-listed key to a Claude pane.
+  JSON, and a matching Origin. No endpoint accepts arbitrary tmux commands; `input` only sends text or an allow-listed key to an agent pane.
 * Session links, the terminal connection, rename, and close use immutable tmux session IDs so a rename
   keeps the terminal connected and reconnects correctly. Existing links containing only a name still resolve.
   A server/birth identity also prevents an old tab from changing a new session that reuses an ID.
@@ -300,7 +312,7 @@ browser ─► Cloudflare Access (login) ─► cloudflared tunnel ─► Caddy 
 
 ## Stash and fork (Claude and Gemini sessions)
 
-A Claude or Gemini card's **⋯** (and the terminal page's commands menu) offers:
+An agent card's **⋯** (and the terminal page's commands menu) offers:
 
 - **Fork**: a new session `<name>-fork` in the same folder on a branch of the conversation, opened at once; the original is left
   as it is. Claude: `claude --resume <id> --fork-session …`. agy has no such flag: it opens the conversation

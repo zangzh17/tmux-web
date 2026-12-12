@@ -227,7 +227,7 @@
   const pending = []; // messages sent from here that the transcript does not show yet: { text, after, at, sent, lost }
   let dictation = null; // voice input going into the message box (see startDictation)
   let chatAgent = 'claude'; // whose conversation the Read view shows: 'claude' or 'gemini' (transcript `agent`)
-  const agentName = () => (chatAgent === 'gemini' ? 'Gemini' : 'Claude');
+  const agentName = () => (chatAgent === 'codex' ? 'Codex' : chatAgent === 'gemini' ? 'Gemini' : 'Claude');
   let busy = false; // a Claude turn is running (the server reads this from the pane)
   let asking = false; // a permission prompt is waiting for a key
   let askingShown = false; // the screen panel was already opened for the current prompt
@@ -577,7 +577,7 @@
     }
     node.textContent = item.text;
   };
-  const SHELL_TOOLS = new Set(['Bash', 'run_command']); // Claude's and Gemini's (agy's)
+  const SHELL_TOOLS = new Set(['Bash', 'run_command', 'exec_command']); // Claude's and Gemini's (agy's)
   const toolCode = (item) => {
     const pre = make('pre');
     const code = make('code');
@@ -653,7 +653,7 @@
         if (item.ts) msg.append(make('div', 'time', formatTime(item.ts)));
         frag.append(msg);
       } else if (item.kind === 'assistant') {
-        if (!claude) { frag.append(make('div', 'who', chatAgent === 'gemini' ? '✦ Gemini' : '✻ Claude')); claude = true; }
+        if (!claude) { frag.append(make('div', 'who', chatAgent === 'codex' ? 'Codex' : chatAgent === 'gemini' ? '✦ Gemini' : '✻ Claude')); claude = true; }
         const msg = make('div', 'msg asst');
         const body = make('div', 'body');
         fill(item, body, true);
@@ -870,7 +870,7 @@
   function showPlain(kind, text) {
     mode = kind;
     branchPanel?.setAvailable(false);
-    $textDialog.classList.remove('claude', 'gemini');
+    $textDialog.classList.remove('claude', 'gemini', 'codex');
     $textHeading.textContent = kind === 'history' ? 'History' : 'Screen';
     $textInstruction.textContent = kind === 'screen' ? `Current screen; the terminal keeps running. ${plainHint}` : plainHint;
     $textInstruction.hidden = false;
@@ -904,8 +904,8 @@
         Object.assign(chat, { items: data.items, start: data.start, total: data.total, file: data.file, loading: false, retryAt: 0 });
         busy = !!data.busy;
         asking = !!data.asking;
-        chatAgent = data.agent === 'gemini' ? 'gemini' : 'claude';
-        $textDialog.classList.remove('claude', 'gemini');
+        chatAgent = data.agent || 'claude';
+        $textDialog.classList.remove('claude', 'gemini', 'codex');
         $textDialog.classList.add(chatAgent);
         $workingText.querySelector('.lead').textContent = `${agentName()} is `;
         $workingStop.title = `Interrupt ${agentName()} (Esc)`;
@@ -1354,7 +1354,7 @@
     for (const e of sentList) {
       const b = make('button');
       b.type = 'button';
-      b.append(make('span', 'st', e.text), make('span', 'sm', [e.session, e.agent === 'gemini' ? 'Gemini' : e.agent === 'shell' ? 'terminal' : e.agent === 'claude' ? 'Claude' : '', agoShort(e.at)].filter(Boolean).join(' · ')));
+      b.append(make('span', 'st', e.text), make('span', 'sm', [e.session, e.agent === 'codex' ? 'Codex' : e.agent === 'gemini' ? 'Gemini' : e.agent === 'shell' ? 'terminal' : e.agent === 'claude' ? 'Claude' : '', agoShort(e.at)].filter(Boolean).join(' · ')));
       b.addEventListener('pointerdown', (event) => event.preventDefault());
       b.addEventListener('click', () => { setSentOpen(false); putInComposer(e.text); });
       $sentList.append(b);
@@ -1649,7 +1649,7 @@
     const range = window.getSelection();
     if ($textOutput.contains(range?.anchorNode)) range.removeAllRanges();
     $textOutput.replaceChildren();
-    $textDialog.classList.remove('claude', 'gemini');
+    $textDialog.classList.remove('claude', 'gemini', 'codex');
     opener.focus({ preventScroll: true });
     if (!coarse) w?.term?.focus();
     if ($scratch.open) showSheet($scratch); // what was over the Read view goes back over the terminal
@@ -2323,6 +2323,8 @@
   // Claude's own commands (only: 'claude') are hidden where Claude does not run, agy's (only: 'gemini') where agy does not, and
   // `claude` / `agy` (only: 'shell') where either runs (see applyMode).
   const COMMANDS = [
+    { name: 'codex', hint: 'Start Codex', text: 'codex', enter: true, notInClaude: true, only: 'shell' },
+    ...['resume', 'model', 'compact', 'status', 'new'].map(name => ({ name: '/' + name, hint: 'Codex', text: '/' + name, enter: true, only: 'codex' })),
     { name: 'claude', hint: 'Start, skip permissions', text: 'claude --dangerously-skip-permissions', enter: true, notInClaude: true, only: 'shell' },
     { name: '/resume', hint: 'Pick a past conversation', text: '/resume', enter: true, only: 'claude' },
     { name: '/compact', hint: 'Compress the context', text: '/compact', enter: true, only: 'claude' },
@@ -2342,7 +2344,7 @@
     { name: 'Send now', hint: 'Typed text, not queued', text: '\x1bm', title: 'Alt+M: send what is typed at once instead of queueing it', only: 'gemini' },
     // either agent: branch the conversation into a new session (and open it), or quit and keep it under Stashed on the list
     { name: 'Fork', hint: 'New session, same conversation', action: 'fork', title: 'A new session on a branch of this conversation; this one is left as it is', only: 'agent' },
-    { name: 'Switch', hint: 'To the other agent', hints: { claude: 'To agy, with the conversation', gemini: 'To Claude, with the conversation' }, action: 'switch', title: 'Quit this agent and start the other one here, given the conversation so far', only: 'agent' },
+    { name: 'Switch', hint: 'To the other agent', hints: { codex: 'To Claude, with the conversation', claude: 'To agy, with the conversation', gemini: 'To Claude, with the conversation' }, action: 'switch', title: 'Quit this agent and start the other one here, given the conversation so far', only: 'agent' },
     { name: 'Stash', hint: 'Quit, resume it later', action: 'stash', title: 'Quit the agent here and keep it under Stashed on the session list', only: 'agent' },
     { name: 'Paste', hint: 'From the clipboard', paste: true, title: 'Paste the clipboard into the terminal' },
     { name: 'Ctrl-C', hint: 'Interrupt', hints: { gemini: 'Go back / dismiss' }, text: '\x03', title: 'Ctrl+C' },
@@ -2563,7 +2565,8 @@
   function applyMode() {
     const root = document.documentElement.classList;
     const scratchShown = !!scratch && document.getElementById('scratch').open;
-    root.toggle('mode-claude', !scratchShown && claudeHere === true && agentHere !== 'gemini');
+    root.toggle('mode-claude', !scratchShown && claudeHere === true && agentHere === 'claude');
+    root.toggle('mode-codex', !scratchShown && claudeHere === true && agentHere === 'codex');
     root.toggle('mode-gemini', !scratchShown && claudeHere === true && agentHere === 'gemini');
     root.toggle('mode-shell', scratchShown || claudeHere === false);
   }
@@ -2605,13 +2608,13 @@
     if (row.disabled) return;
     if (action !== 'fork' && !row.dataset.armed) {
       row.dataset.armed = '1';
-      hint.textContent = action === 'stash' ? 'Tap again: it quits here' : `Tap again: ${agentHere === 'gemini' ? 'agy' : 'Claude'} quits, ${agentHere === 'gemini' ? 'Claude' : 'agy'} starts`;
+      hint.textContent = action === 'stash' ? 'Tap again: it quits here' : `Tap again: ${agentHere === 'codex' ? 'Codex' : agentHere === 'gemini' ? 'agy' : 'Claude'} quits, ${agentHere === 'claude' ? 'agy' : 'Claude'} starts`;
       setTimeout(() => { delete row.dataset.armed; }, 5000);
       return;
     }
     delete row.dataset.armed;
     row.disabled = true;
-    hint.textContent = action === 'fork' ? (agentHere === 'gemini' ? 'Starting agy, then /fork…' : 'Starting Claude…') : action === 'switch' ? 'Writing out the conversation…' : 'Waiting for it to quit…';
+    hint.textContent = action === 'fork' ? (agentHere === 'gemini' ? 'Starting agy, then /fork…' : agentHere === 'codex' ? 'Starting Codex…' : 'Starting Claude…') : action === 'switch' ? 'Writing out the conversation…' : 'Waiting for it to quit…';
     let res = null;
     try {
       res = await fetch(`api/sessions/${encodeURIComponent(sessionId)}/${action}`, {
@@ -3234,7 +3237,7 @@
     copyStatus('Loading…');
     let text;
     try {
-      if (source === 'conversation') { const conv = await getJson('transcript?count=500'); chatAgent = conv.agent === 'gemini' ? 'gemini' : 'claude'; text = conversationText(conv.items); }
+      if (source === 'conversation') { const conv = await getJson('transcript?count=500'); chatAgent = conv.agent || 'claude'; text = conversationText(conv.items); }
       else {
         const res = await fetch(`api/sessions/${encodeURIComponent(source === 'scratch' ? scratch.id : sessionId)}/history?lines=5000`, { credentials: 'same-origin', cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -4353,7 +4356,7 @@
     libs: { load: loadLibs, ready: libsReady, markdown, renderMermaid, applyFileLinks, openFileLink, copyText },
     // the file viewer: the panel moves in while it is open; over the terminal the session's agent is all that is known
     viewer: { dialog: $viewer, body: $viewerBody, file: () => (viewer.file ? { path: viewer.file.path, name: viewer.file.name } : null),
-      agent: () => (claudeHere === true ? (agentHere === 'gemini' ? 'gemini' : 'claude') : null) },
+      agent: () => (claudeHere === true ? agentHere : null) },
   }) : null;
 
   void connect();

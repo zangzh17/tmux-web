@@ -210,6 +210,8 @@
   #text-dialog.claude { --bg: #262624; --bar: #1f1e1d; --surface: #30302e; --bubble: #3a3936; --line: #3d3c38; --text: #ece9e1; --muted: #a39f94; --accent: #d97757; --key: #30302e; --key-on: #4a3a33; --code: #1c1b1a; --code-inline: #e9a585; --danger: #f0867f; }
   #text-dialog.claude #text-output::selection, #text-dialog.claude #text-output *::selection { background: #5d4437; }
   /* Gemini's conversation (term.js adds .gemini instead): the same layout in a cool dark, blue to violet */
+  #text-dialog.codex { --bg: #182322; --bar: #111c1c; --surface: #22312f; --bubble: #28433f; --line: #344b48; --text: #e5f2ef; --muted: #9cb6b0; --accent: #61dab4; --key: #22312f; --key-on: #31534e; --code: #111c1b; --code-inline: #9ae6cc; --danger: #ff978d; }
+  #text-dialog.codex .who { color: var(--accent); }
   #text-dialog.gemini { --bg: #1d2029; --bar: #171a22; --surface: #262a35; --bubble: #2d3342; --line: #333a4a; --text: #e6e9f2; --muted: #9aa3b8; --accent: #7aa7ff; --key: #262a35; --key-on: #34405e; --code: #14171e; --code-inline: #a9c4ff; --danger: #f0867f; }
   #text-dialog.gemini #text-output::selection, #text-dialog.gemini #text-output *::selection { background: #3a4a72; }
   #text-dialog.gemini .who { width: fit-content; background: linear-gradient(90deg, #7aa7ff, #b394ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -546,7 +548,7 @@
   #keys button.ctl { color: #e0af68; }
   /* Claude's own commands only where Claude runs (never in the scratch terminal), `claude` itself only where it does not */
   /* agy's own commands only once agy is known to run here (not known yet: Claude's and the shell's are offered, as before) */
-  html:not(.mode-claude):not(.mode-gemini) .agent-only, html.mode-shell .claude-only, html:not(.mode-gemini) .gemini-only, html.mode-claude .shell-only, html.mode-gemini .claude-only, html.mode-gemini .shell-only { display: none !important; }
+  html:not(.mode-codex) .codex-only, html.mode-codex .claude-only, html.mode-codex .shell-only, html:not(.mode-claude):not(.mode-gemini):not(.mode-codex) .agent-only, html.mode-shell .claude-only, html:not(.mode-gemini) .gemini-only, html.mode-claude .shell-only, html.mode-gemini .claude-only, html.mode-gemini .shell-only { display: none !important; }
   /* ← / → held on a touch screen: move 5, 10 or 20 at once */
   #arrow-pop { position: absolute; z-index: 14; display: flex; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--bar); box-shadow: 0 12px 34px #000c; animation: pop-in 0.14s ease-out; }
   #arrow-pop[hidden] { display: none; }
@@ -1098,7 +1100,7 @@
   </div>
 </dialog>
 <script src="voice.js?v=20261130-voice3"></script>
-<script src="branch.js?v=20261206-viewask"></script>
-<script src="term.js?v=20261206-viewask"></script>
+<script src="branch.js?v=20261211-codex1"></script>
+<script src="term.js?v=20261211-codex1"></script>
 </body>
 </html>
