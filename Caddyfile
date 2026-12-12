@@ -7,6 +7,15 @@
 {
 	auto_https off
 	admin off
+	# A failed upstream connection can log the entire request.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cf-Access-Jwt-Assertion delete
+			}
+		}
+	}
 }
 
 :{$TMUX_WEB_PORT:8890} {

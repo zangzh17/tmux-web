@@ -41,4 +41,4 @@ for switch in /etc/tmux-web/accounts/*; do
   echo on > "/etc/tmux-web/accounts/.$name.tmp" && mv "/etc/tmux-web/accounts/.$name.tmp" "$switch"
   echo "$name: restarting"
 done
-systemctl --user --no-pager status "${units[@]}" | grep -E '^\S|Active:'
+systemctl --user --no-pager --lines=0 status "${units[@]}" | grep -E '^\S|Active:'
